@@ -174,3 +174,33 @@ node docs/screenshots.mjs            # writes docs/screenshots/<page>.png at 192
 ```
 
 Set `CHROMIUM=/path/to/chromium` if it isn't at `/usr/bin/chromium`.
+
+## Home Assistant / Ecobee display
+
+Open `/?view=home` for the summary and Ecobee rotation, or pin
+`/?view=home&page=ecobee`. These pages use the existing theme and page controls.
+
+Set `HA_URL=http://homeassistant.local:8123`, `HA_TOKEN` (a Home Assistant long-lived
+access token), and `HA_CLIMATE_ENTITIES` (comma-separated climate entity IDs)
+in the server environment. Restart panel after changing configuration. Keep
+`.env` private and untracked; never use a browser/Vite environment variable for
+the token. Only allowlisted climate entities and selected display attributes
+are sent to panel clients. Anyone who can access panel can see these readings.
+Use a dedicated Home Assistant account with only the access needed.
+
+The connector uses read-only GET `/api/states/<entity_id>` and `/api/config`, a 15-second polling interval,
+an eight-second timeout, and rejects redirects. It starts independently of the
+network poller, including in network mock mode. Home pages never substitute
+mock climate readings. Authentication and connection failures clear readings;
+last-received time remains visible. Missing entities and unavailable entities
+are shown without fabricated values. Temperature units come from the entity
+when supplied, otherwise from Home Assistant’s configured unit system.
+
+Ecobee must first be paired with Home Assistant's HomeKit Device integration.
+Discovery alone is insufficient while it remains paired to Apple Home. The
+owner must choose when to remove that pairing and enter the on-device pairing
+code; then HomeKit Bridge can expose it back to Apple Home. This change does
+not modify pairing, thermostat settings, or deploy panel. Controls and remote
+room sensors are outside this first display integration.
+
+API reference: https://developers.home-assistant.io/docs/api/rest/

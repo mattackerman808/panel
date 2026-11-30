@@ -21,6 +21,8 @@
   import EnergyTodayPage from '$lib/pages/EnergyTodayPage.svelte';
   import EnergyHistoryPage from '$lib/pages/EnergyHistoryPage.svelte';
   import CircuitsPage from '$lib/pages/CircuitsPage.svelte';
+  import HomePage from '$lib/pages/HomePage.svelte';
+  import EcobeePage from '$lib/pages/EcobeePage.svelte';
   import '../app.css';
 
   /** The kiosk shell: a persistent status bar, an exceptions strip that only
@@ -54,7 +56,12 @@
   const view = params.get('view');
   const energyMode =
     view === 'energy' || (view !== 'network' && typeof window !== 'undefined' && window.location.hostname.startsWith('energy.'));
-  const ALL_PAGES = energyMode ? ENERGY_PAGES : NETWORK_PAGES;
+  const homeMode = view === 'home';
+  const HOME_PAGES: PageDef[] = [
+    { id: 'home', label: 'Summary', component: HomePage },
+    { id: 'ecobee', label: 'Ecobee', component: EcobeePage },
+  ];
+  const ALL_PAGES = homeMode ? HOME_PAGES : energyMode ? ENERGY_PAGES : NETWORK_PAGES;
   /** `?page=x` pins one page (no rotation); `?start=x` just begins the normal
    *  rotation on that page. */
   const pinned = params.get('page');
@@ -65,7 +72,7 @@
   const pages = $derived.by(() => {
     // PANEL_UI_PAGES configures the network kiosk; the energy kiosk only
     // takes its rotation from the URL.
-    const wanted = pinned ? [pinned] : (urlPages ?? (energyMode ? null : panel.ui.pages) ?? ALL_PAGES.map((p) => p.id));
+    const wanted = pinned ? [pinned] : (urlPages ?? ((energyMode || homeMode) ? null : panel.ui.pages) ?? ALL_PAGES.map((p) => p.id));
     const list = wanted
       .map((id) => ALL_PAGES.find((p) => p.id === id))
       .filter((p): p is PageDef => !!p && (p.available?.() ?? true));
@@ -98,7 +105,7 @@
       connection: panel.connection,
     }),
   );
-  const docTitle = $derived(energyMode ? `${panel.ui.energySiteName ?? 'Home'} energy` : `${panel.ui.siteName} network`);
+  const docTitle = $derived(homeMode ? `${panel.ui.energySiteName ?? 'Home'} dashboard` : energyMode ? `${panel.ui.energySiteName ?? 'Home'} energy` : `${panel.ui.siteName} network`);
 
   function go(delta: 1 | -1): void {
     index = (Math.min(index, pages.length - 1) + delta + pages.length) % pages.length;
@@ -152,12 +159,14 @@
 <svelte:head><title>{docTitle}</title></svelte:head>
 
 <div class="panel-root shell">
-  {#if energyMode}
+  {#if homeMode}
+    <header class="home-header"><span class="eyebrow">{panel.ui.energySiteName ?? 'Home'}</span><span>Home Assistant · Read only</span></header>
+  {:else if energyMode}
     <EnergyTopBar {alerts} />
   {:else}
     <TopBar {alerts} />
   {/if}
-  {#if alerts.length > 0}
+  {#if !homeMode && alerts.length > 0}
     <AlertStrip {alerts} />
   {/if}
   <main class="stage">
@@ -174,6 +183,7 @@
 </div>
 
 <style>
+  .home-header { display: flex; justify-content: space-between; padding: .75rem 1rem; color: var(--ink-3); }
   .shell {
     height: 100%;
     display: grid;
