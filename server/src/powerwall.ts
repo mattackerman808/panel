@@ -235,6 +235,7 @@ export class EnergyLedger {
     soc: number | null;
     plugIn: number;
     hasPlugIn: boolean;
+    byHost: Record<string, number>;
   } | null = null;
 
   constructor() {
@@ -321,13 +322,23 @@ export class EnergyLedger {
   /** Fold a live reading into the current minute; returns the finished
    *  average when the minute rolls over. */
   addReading(
-    r: { solarW: number; homeW: number; gridW: number; batteryW: number; chargePct: number | null; plugInSolarW?: number },
+    r: {
+      solarW: number;
+      homeW: number;
+      gridW: number;
+      batteryW: number;
+      chargePct: number | null;
+      plugInSolarW?: number;
+      plugInByHost?: Record<string, number>;
+    },
     ts: number,
   ): PowerwallSample | null {
     const start = ts - (ts % 60_000);
     let done: PowerwallSample | null = null;
     const m = this.minute;
     if (m && m.start !== start && m.n > 0) {
+      const plugIn = Math.round(m.plugIn / m.n);
+      const byHost = Object.entries(m.byHost);
       done = {
         ts: m.start,
         solarW: Math.round(m.solar / m.n),
@@ -335,14 +346,15 @@ export class EnergyLedger {
         gridW: Math.round(m.grid / m.n),
         batteryW: Math.round(m.battery / m.n),
         chargePct: m.soc,
-        ...(m.hasPlugIn ? { plugInSolarW: Math.round(m.plugIn / m.n) } : {}),
+        ...(m.hasPlugIn ? { plugInSolarW: plugIn } : {}),
+        ...(plugIn > 0 && byHost.length ? { plugInByHost: Object.fromEntries(byHost.map(([h, w]) => [h, Math.round(w / m.n)])) } : {}),
       };
       this.state.history.push(done);
       if (this.state.history.length > HISTORY_SAMPLES) this.state.history.splice(0, this.state.history.length - HISTORY_SAMPLES);
       this.dirty = true;
     }
     if (!this.minute || this.minute.start !== start) {
-      this.minute = { start, n: 0, solar: 0, home: 0, grid: 0, battery: 0, soc: null, plugIn: 0, hasPlugIn: false };
+      this.minute = { start, n: 0, solar: 0, home: 0, grid: 0, battery: 0, soc: null, plugIn: 0, hasPlugIn: false, byHost: {} };
     }
     const cur = this.minute;
     cur.n += 1;
@@ -355,6 +367,9 @@ export class EnergyLedger {
       cur.plugIn += r.plugInSolarW;
       cur.hasPlugIn = true;
     }
+    // Every reading carries every host (0 when asleep), so each per-host sum
+    // divides by the same count as the total.
+    for (const [h, w] of Object.entries(r.plugInByHost ?? {})) cur.byHost[h] = (cur.byHost[h] ?? 0) + w;
     return done;
   }
 

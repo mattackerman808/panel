@@ -435,8 +435,12 @@ export function flowSources(pw: PowerwallInfo | null, span: SpanInfo): FlowSourc
 // --- solar by system (Tesla roof vs plug-in microinverters) ---
 
 export type SolarSystem = {
-  key: 'roof' | 'plugin';
+  /** 'roof', 'plugin' (all plug-in units as one), or a unit's host. */
+  key: string;
+  kind: 'roof' | 'plugin';
   label: string;
+  /** The unit this row is, when the plug-in is shown per unit. */
+  inverter?: MicroinverterInfo;
   /** Live output, W. */
   watts: number;
   /** Produced today, Wh (null: not known yet). */
@@ -456,9 +460,11 @@ export type SolarComparison = {
   fromTs: number | null;
 };
 
-/** Split solar into the Tesla (roof) system and the plug-in microinverters.
- *  Null when no microinverters are configured (solar is all roof then).
- *  Minutes recorded before the split was tracked count as roof-only. */
+/** Split solar into the Tesla (roof) system and the plug-in microinverters —
+ *  one row per unit when there are several, else one Plug-in row. Null when
+ *  no microinverters are configured (solar is all roof then). Minutes
+ *  recorded before the split was tracked count as roof-only; minutes before
+ *  units were tracked separately are gaps in the per-unit series. */
 export function solarSystems(
   pw: PowerwallInfo | null,
   history: PowerwallSample[],
@@ -484,11 +490,26 @@ export function solarSystems(
   const plugWh = today?.plugInSolarWh ?? fromInverters;
   const roofWh = today ? Math.max(0, today.solarWh - (plugWh ?? 0)) : null;
   const total = today?.solarWh ?? 0;
+  const roof: SolarSystem = { key: 'roof', kind: 'roof', label: 'Tesla', watts: Math.max(0, pw.solarW - pw.plugInSolarW), todayWh: roofWh, peakW: peak(roofSeries), series: roofSeries };
+  const units: SolarSystem[] =
+    inverters.length > 1
+      ? inverters.map((m) => {
+          // A minute with no plug-in output has no per-unit map: every unit read 0.
+          const series = day.map((s) => s.plugInByHost?.[m.host] ?? (s.plugInSolarW === 0 ? 0 : null));
+          return {
+            key: m.host,
+            kind: 'plugin' as const,
+            label: m.name,
+            inverter: m,
+            watts: m.reachable ? m.powerW : 0,
+            todayWh: m.todayWh,
+            peakW: peak(series),
+            series,
+          };
+        })
+      : [{ key: 'plugin', kind: 'plugin', label: 'Plug-in', inverter: inverters[0], watts: pw.plugInSolarW, todayWh: plugWh, peakW: peak(plugSeries), series: plugSeries }];
   return {
-    systems: [
-      { key: 'roof', label: 'Tesla', watts: Math.max(0, pw.solarW - pw.plugInSolarW), todayWh: roofWh, peakW: peak(roofSeries), series: roofSeries },
-      { key: 'plugin', label: 'Plug-in', watts: pw.plugInSolarW, todayWh: plugWh, peakW: peak(plugSeries), series: plugSeries },
-    ],
+    systems: [roof, ...units],
     plugInSharePct: plugWh != null && total > 0 ? Math.min(100, (plugWh / total) * 100) : null,
     fromTs: day[0]?.ts ?? null,
   };

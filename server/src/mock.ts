@@ -990,38 +990,65 @@ function createMockEnergy() {
     };
   }
 
-  /** One balcony EZ1 carrying a fixed share of the site's solar (it is
-   *  already inside solarW/homeW, as on the live server), asleep at night. */
+  /** Two balcony EZ1s carrying a fixed share of the site's solar (it is
+   *  already inside solarW/homeW, as on the live server), asleep at night.
+   *  As on the live site: East has two panels and leads in the morning,
+   *  West has one and catches up in the afternoon. */
   const PLUG_IN_SHARE = 0.05;
   function plugInW(t: number): number {
     return Math.min(1_000, Math.round(solarW(t) * PLUG_IN_SHARE));
   }
+  const PLUG_IN_UNITS = [
+    { id: 'E2800000MCK1', name: 'East', host: 'ez1-east.example.org', panels: 2, firmware: '1.1.8', todayShare: 0.62 },
+    { id: 'E2800000MCK2', name: 'West', host: 'ez1-west.example.org', panels: 1, firmware: '1.1.5', todayShare: 0.38 },
+  ];
+  /** East's share of the plug-in total: most of it before noon, about
+   *  half late in the day. */
+  function eastShare(t: number): number {
+    const d = new Date(t);
+    const h = d.getHours() + d.getMinutes() / 60;
+    return 0.6 + 0.22 * Math.max(-1, Math.min(1, (12.5 - h) / 4));
+  }
+  function plugInByHost(t: number): Record<string, number> {
+    const w = plugInW(t);
+    const east = Math.round(w * eastShare(t));
+    return { [PLUG_IN_UNITS[0]!.host]: east, [PLUG_IN_UNITS[1]!.host]: w - east };
+  }
 
   function microinverters(t: number): MicroinverterInfo[] {
-    const w = plugInW(t);
-    const awake = w > 0;
+    const byHost = plugInByHost(t);
     const todayWh = integrate(label(new Date(t)), midnight(t), t - (t % 60_000)).solarWh * PLUG_IN_SHARE;
     const lifetime = 412_000 + (dayIndex(t) % 1000) * 900;
-    return [
-      {
-        id: 'E2800000MOCK',
-        name: 'Plug-in solar',
-        host: 'ez1.example.org',
+    return PLUG_IN_UNITS.map((u) => {
+      const w = byHost[u.host] ?? 0;
+      const awake = w > 0;
+      const life = lifetime * u.todayShare;
+      const channels =
+        u.panels === 2
+          ? [
+              { powerW: Math.round(w * 0.52), lifetimeWh: life * 0.52 },
+              { powerW: w - Math.round(w * 0.52), lifetimeWh: life * 0.48 },
+            ]
+          : [
+              { powerW: w, lifetimeWh: life },
+              { powerW: 0, lifetimeWh: 6 },
+            ];
+      return {
+        id: u.id,
+        name: u.name,
+        host: u.host,
         reachable: awake,
         model: 'EZ1-LV',
-        firmware: '1.1.8',
+        firmware: u.firmware,
         maxPowerW: 1000,
         powerW: w,
-        channels: [
-          { powerW: Math.round(w * 0.52), lifetimeWh: lifetime * 0.52 },
-          { powerW: w - Math.round(w * 0.52), lifetimeWh: lifetime * 0.48 },
-        ],
-        todayWh: Math.round(todayWh),
+        channels,
+        todayWh: Math.round(todayWh * u.todayShare),
         outputOn: true,
         alarms: [],
         updatedAt: awake ? t : null,
-      },
-    ];
+      };
+    });
   }
 
   /** The finished one-minute sample at minute `m` (its start time). */
@@ -1035,6 +1062,7 @@ function createMockEnergy() {
       batteryW: f.batteryW,
       chargePct: Math.round(f.chargePct * 10) / 10,
       plugInSolarW: plugInW(m + 30_000),
+      ...(plugInW(m + 30_000) > 0 ? { plugInByHost: plugInByHost(m + 30_000) } : {}),
     };
   }
 
