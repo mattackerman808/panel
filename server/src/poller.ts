@@ -595,7 +595,8 @@ export async function startPoller(): Promise<void> {
       const r: Omit<PowerwallInfo, 'today'> = ez1Clients.length
         ? { ...pwFresh, solarW: pwFresh.solarW + plugInW, homeW: pwFresh.homeW + plugInW, plugInSolarW: plugInW }
         : pwFresh;
-      powerwallSample = ledger.addReading(r, r.updatedAt) ?? powerwallSample;
+      const plugInByHost = Object.fromEntries(inverters.map((m) => [m.host, m.reachable ? m.powerW : 0]));
+      powerwallSample = ledger.addReading(ez1Clients.length ? { ...r, plugInByHost } : r, r.updatedAt) ?? powerwallSample;
       lastPowerwall = { ...r, today: ledger.today() };
       pwFresh = null;
     }

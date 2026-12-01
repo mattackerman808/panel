@@ -424,6 +424,10 @@ export type PowerwallSample = {
   chargePct: number | null;
   /** Plug-in share of solarW (absent before microinverters were tracked). */
   plugInSolarW?: number;
+  /** plugInSolarW per inverter, keyed by its configured host. Omitted when
+   *  plugInSolarW is 0 (every unit read 0 then), and absent before units
+   *  were tracked separately. */
+  plugInByHost?: Record<string, number>;
 };
 
 /** One breaker position on a SPAN panel. */

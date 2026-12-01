@@ -1,6 +1,7 @@
 <script lang="ts">
   import { panel } from '$lib/store.svelte';
-  import { backupEstimate, batteryDirection, gridLabel, selfPoweredPct, solarSystems, THRESHOLDS } from '$lib/derive';
+  import { backupEstimate, batteryDirection, gridLabel, selfPoweredPct, solarSystems, THRESHOLDS, type SolarSystem } from '$lib/derive';
+  import type { MicroinverterInfo } from '$lib/types';
   import { formatKWh, formatUptime, formatW, num, relativeTime } from '$lib/format';
   import Panel from '$lib/components/Panel.svelte';
   import Stat from '$lib/components/Stat.svelte';
@@ -30,13 +31,16 @@
   const cmp = $derived(solarSystems(pw, panel.powerwallHistory, today, plugIn));
   /** One short line under each system's name: where it's read from, and
    *  for the plug-in whether it's awake and how many panels are producing. */
-  const plugInNote = $derived.by(() => {
-    if (!plugInAwake) return 'asleep, no sun on the panel';
-    const ch = plugIn.filter((m) => m.reachable).flatMap((m) => m.channels);
-    const on = ch.filter((c) => c.powerW > 0).length;
-    const model = plugIn.find((m) => m.reachable)?.model ?? 'EZ1';
-    return `${model}, ${on} panel${on === 1 ? '' : 's'} producing`;
-  });
+  function plugInNote(units: MicroinverterInfo[], perUnit: boolean): string {
+    // A unit's row is labeled by its name alone (East, West): say it's plug-in.
+    const what = perUnit ? 'plug-in, ' : '';
+    const awake = units.filter((m) => m.reachable);
+    if (!awake.length) return `${what}asleep, no sun on the panel`;
+    const on = awake.flatMap((m) => m.channels).filter((c) => c.powerW > 0).length;
+    return `${perUnit ? 'plug-in' : (awake[0]!.model ?? 'EZ1')}, ${on} panel${on === 1 ? '' : 's'} producing`;
+  }
+  const systemNote = (sys: SolarSystem) => (sys.kind === 'roof' ? 'roof, via the Powerwall' : plugIn.length > 1 && sys.inverter ? plugInNote([sys.inverter], true) : plugInNote(plugIn, false));
+  const systemQuiet = (sys: SolarSystem) => sys.kind === 'plugin' && !(sys.inverter && plugIn.length > 1 ? sys.inverter.reachable : plugInAwake);
   const clock = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   // The plug-in makes well under a kWh a day: two decimals below 10 kWh.
   const kwhFine = (wh: number | null) => (wh == null ? '—' : (Math.max(0, wh) / 1000).toFixed(wh < 10_000 ? 2 : 1));
@@ -110,10 +114,10 @@
           {#each cmp.systems as sys (sys.key)}
             {@const nowW = formatW(sys.watts)}
             {@const pk = formatW(sys.peakW ?? undefined)}
-            <div class="cmp-row" class:quiet={sys.key === 'plugin' && !plugInAwake} role="row">
+            <div class="cmp-row" class:quiet={systemQuiet(sys)} role="row">
               <div class="who" role="rowheader">
-                <span class="name"><span class="swatch s-solar" class:soft={sys.key === 'plugin'}></span>{sys.label}</span>
-                <span class="note">{sys.key === 'roof' ? 'roof, via the Powerwall' : plugInNote}</span>
+                <span class="name"><span class="swatch s-solar" class:soft={sys.kind === 'plugin'}></span>{sys.label}</span>
+                <span class="note">{systemNote(sys)}</span>
               </div>
               <span class="num" role="cell" data-label="Now"><span class="display">{nowW.value}</span><span class="unit">{nowW.unit}</span></span>
               <span class="num" role="cell" data-label="Today"><span class="display">{kwhFine(sys.todayWh)}</span><span class="unit">kWh</span></span>
