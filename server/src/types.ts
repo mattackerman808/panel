@@ -25,6 +25,16 @@ export type ThermostatInfo = {
   updatedAt: string | null;
 };
 
+export type ThermostatHistoryPoint = Pick<ThermostatInfo, 'temperature' | 'target' | 'targetLow' | 'targetHigh' | 'humidity' | 'action' | 'unit'> & {
+  ts: number;
+};
+
+export type HomeAssistantHistory = {
+  from: number;
+  to: number;
+  entities: Record<string, ThermostatHistoryPoint[]>;
+};
+
 /** `degraded` maps the controller's `warning` health state (e.g. failover
  *  active, packet loss on the monitors) — up, but not healthy. */
 export type WanStatus = 'ok' | 'degraded' | 'down' | 'unknown';

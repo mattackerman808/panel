@@ -2,10 +2,38 @@
   import { panel } from '$lib/store.svelte';
   import Panel from '$lib/components/Panel.svelte';
   import Stat from '$lib/components/Stat.svelte';
+  import ClimateHistory from '$lib/components/ClimateHistory.svelte';
+  import type { HomeAssistantHistory } from '$lib/types';
   let { active = false, detail = false }: { active?: boolean; detail?: boolean } = $props();
   const ha = $derived(panel.homeAssistant);
   const connected = $derived(panel.connection === 'open' && ha.status === 'online');
   const status = $derived(panel.connection !== 'open' ? 'Dashboard disconnected' : ({ unconfigured: 'Setup required', connecting: 'Connecting', online: 'Connected', unauthorized: 'Authentication required', unreachable: 'Connection lost' })[ha.status]);
+  let history = $state.raw<HomeAssistantHistory | null>(null);
+  let historyFailed = $state(false);
+
+  $effect(() => {
+    if (!detail || !active || !connected) return;
+    const controller = new AbortController();
+    async function refreshHistory() {
+      try {
+        const reply = await fetch('/api/home-assistant/history', { signal: controller.signal });
+        if (!reply.ok) throw new Error('History unavailable');
+        const payload: HomeAssistantHistory = await reply.json();
+        if (controller.signal.aborted) return;
+        history = payload;
+        historyFailed = false;
+      } catch {
+        if (!controller.signal.aborted) historyFailed = true;
+      }
+    }
+    void refreshHistory();
+    const refresh = setInterval(() => void refreshHistory(), 60_000);
+    return () => {
+      controller.abort();
+      clearInterval(refresh);
+    };
+  });
+
   const display = (n: number | null) => n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 1 });
 </script>
 
@@ -38,6 +66,12 @@
             <Stat label="Humidity" value={display(t.humidity)} unit="%" size="lg" />
           </div>
           {#if detail}
+            {#if history}
+              <ClimateHistory points={history.entities[t.id] ?? []} from={history.from} to={history.to} unit={t.unit} />
+              {#if historyFailed}<p class="muted">Showing the last available history.</p>{/if}
+            {:else}
+              <p class="muted">{historyFailed ? 'Temperature history is unavailable.' : 'Loading recorded history…'}</p>
+            {/if}
             <div class="details"><span class="eyebrow">Mode</span><strong>{t.state}</strong><span class="eyebrow">Equipment</span><strong>{t.action ?? '—'}</strong><span class="eyebrow">Entity updated</span><strong>{t.updatedAt && Number.isFinite(Date.parse(t.updatedAt)) ? new Date(t.updatedAt).toLocaleString() : '—'}</strong></div>
           {/if}
         </Panel>

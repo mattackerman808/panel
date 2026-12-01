@@ -1,7 +1,7 @@
 <script lang="ts">
-  /** 24h time series for the energy kiosk (SVG, container-sized). At most two
-   *  series share a plot — the energy palette is validated for adjacent pairs
-   *  only, so grid and battery each get their own chart. `signed` charts
+  /** Time series for kiosk history panels (SVG, container-sized). The energy
+   *  palette is validated for adjacent pairs, so grid and battery each get
+   *  their own chart. `signed` charts
    *  draw a zero baseline and name the two directions on the axis side
    *  (import/export, discharge/charge) so a sign never has to be decoded.
    *  Gaps longer than a few minutes (server down) break the line instead of
@@ -10,7 +10,7 @@
   type Props = {
     ts: number[];
     series: Series[];
-    unit: 'W' | '%';
+    unit: string;
     signed?: boolean;
     posLabel?: string;
     negLabel?: string;
@@ -18,8 +18,10 @@
     max?: number;
     now?: number;
     windowMs?: number;
+    /** Recorded states hold their value until the next update. */
+    stepped?: boolean;
   };
-  let { ts, series, unit, signed = false, posLabel = '', negLabel = '', min, max, now = Date.now(), windowMs = 24 * 3_600_000 }: Props = $props();
+  let { ts, series, unit, signed = false, posLabel = '', negLabel = '', min, max, now = Date.now(), windowMs = 24 * 3_600_000, stepped = false }: Props = $props();
 
   let width = $state(0);
   let height = $state(0);
@@ -33,7 +35,7 @@
   }
 
   function fmtTick(v: number): string {
-    if (unit === '%') return `${v}%`;
+    if (unit !== 'W') return `${v}${unit}`;
     if (v === 0) return '0';
     const k = Math.abs(v) / 1000;
     return `${k >= 10 || Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1)}k`;
@@ -49,7 +51,7 @@
     let hi = max ?? Math.max(signed ? 0 : 1, ...vals);
     if (signed && min == null) lo = Math.min(lo, -hi * 0.15);
     if (hi - lo < 1e-9) hi = lo + 1;
-    const step = unit === '%' ? 25 : niceStep((hi - lo) / 4);
+    const step = unit === '%' && !stepped ? 25 : niceStep((hi - lo) / 4);
     if (min == null) lo = Math.floor(lo / step) * step;
     if (max == null) hi = Math.ceil(hi / step) * step;
     const sx = (t: number) => PAD.l + ((t - x0) / windowMs) * pw;
@@ -83,21 +85,27 @@
         const t = ts[i]!;
         const v = s.values[i];
         if (t < x0 || v == null || !Number.isFinite(v)) {
+          if (stepped && runStart != null && t >= x0) {
+            prevX = sx(t);
+            line += `H${prevX.toFixed(1)}`;
+            area += `H${prevX.toFixed(1)}`;
+          }
           close();
           prevT = -Infinity;
           continue;
         }
         const x = sx(t);
         const y = sy(Math.max(lo, Math.min(hi, v)));
-        const cont = t - prevT <= GAP_MS && runStart != null;
+        const cont = (stepped || t - prevT <= GAP_MS) && runStart != null;
         if (!cont) {
           close();
           line += `M${x.toFixed(1)} ${y.toFixed(1)}`;
           area += `M${x.toFixed(1)} ${baseY.toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}`;
           runStart = x;
         } else {
-          line += `L${x.toFixed(1)} ${y.toFixed(1)}`;
-          area += `L${x.toFixed(1)} ${y.toFixed(1)}`;
+          const next = stepped ? `H${x.toFixed(1)}V${y.toFixed(1)}` : `L${x.toFixed(1)} ${y.toFixed(1)}`;
+          line += next;
+          area += next;
         }
         prevX = x;
         prevT = t;

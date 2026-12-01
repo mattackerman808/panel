@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from './config.js';
+import { getHomeAssistantHistory } from './home-assistant.js';
 import { store } from './store.js';
 import type { WsMessage } from './types.js';
 
@@ -14,6 +15,12 @@ export async function createServer() {
   const app = Fastify({ logger: false });
 
   app.get('/api/snapshot', async () => store.snapshot());
+  app.get('/api/home-assistant/history', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const history = await getHomeAssistantHistory().catch(() => null);
+    if (!history) return reply.code(503).send({ message: 'Home Assistant history unavailable' });
+    return history;
+  });
   app.get('/api/health', async () => ({ ok: true, ts: Date.now() }));
 
   const distPath = resolve(__dirname, '..', config.webDistPath);

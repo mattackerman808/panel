@@ -185,7 +185,7 @@ access token), and `HA_CLIMATE_ENTITIES` (comma-separated climate entity IDs)
 in the server environment. Restart panel after changing configuration. Keep
 `.env` private and untracked; never use a browser/Vite environment variable for
 the token. Only allowlisted climate entities and selected display attributes
-are sent to panel clients. Anyone who can access panel can see these readings.
+are sent to panel clients. Anyone who can access panel can see these readings and their history.
 Use a dedicated Home Assistant account with only the access needed.
 
 The connector uses read-only GET `/api/states/<entity_id>` and `/api/config`, a 15-second polling interval,
@@ -195,6 +195,12 @@ mock climate readings. Authentication and connection failures clear readings;
 last-received time remains visible. Missing entities and unavailable entities
 are shown without fabricated values. Temperature units come from the entity
 when supplied, otherwise from Home Assistant’s configured unit system.
+
+The Ecobee detail page uses Home Assistant’s History integration to plot the
+last 24 hours of indoor temperature, setpoints, humidity, and equipment state
+when recorded. Missing readings leave gaps in the charts. Panel fetches only
+allowlisted entities and shares a one-minute history cache across viewers.
+Current readings still work if recorder history is unavailable.
 
 Ecobee must first be paired with Home Assistant's HomeKit Device integration.
 Discovery alone is insufficient while it remains paired to Apple Home. The
