@@ -992,22 +992,22 @@ function createMockEnergy() {
 
   /** Two balcony EZ1s carrying a fixed share of the site's solar (it is
    *  already inside solarW/homeW, as on the live server), asleep at night.
-   *  As on the live site: East has two panels and leads in the morning,
-   *  West has one and catches up in the afternoon. */
+   *  As on the live site: two panels each; East leads in the morning,
+   *  West catches up in the afternoon. */
   const PLUG_IN_SHARE = 0.05;
   function plugInW(t: number): number {
     return Math.min(1_000, Math.round(solarW(t) * PLUG_IN_SHARE));
   }
   const PLUG_IN_UNITS = [
-    { id: 'E2800000MCK1', name: 'East', host: 'ez1-east.example.org', panels: 2, firmware: '1.1.8', todayShare: 0.62 },
-    { id: 'E2800000MCK2', name: 'West', host: 'ez1-west.example.org', panels: 1, firmware: '1.1.5', todayShare: 0.38 },
+    { id: 'E2800000MCK1', name: 'East', host: 'ez1-east.example.org', firmware: '1.1.8', todayShare: 0.52 },
+    { id: 'E2800000MCK2', name: 'West', host: 'ez1-west.example.org', firmware: '1.1.5', todayShare: 0.48 },
   ];
-  /** East's share of the plug-in total: most of it before noon, about
-   *  half late in the day. */
+  /** East's share of the plug-in total: most of it before noon, less
+   *  than half late in the day. */
   function eastShare(t: number): number {
     const d = new Date(t);
     const h = d.getHours() + d.getMinutes() / 60;
-    return 0.6 + 0.22 * Math.max(-1, Math.min(1, (12.5 - h) / 4));
+    return 0.52 + 0.22 * Math.max(-1, Math.min(1, (12.5 - h) / 4));
   }
   function plugInByHost(t: number): Record<string, number> {
     const w = plugInW(t);
@@ -1023,16 +1023,10 @@ function createMockEnergy() {
       const w = byHost[u.host] ?? 0;
       const awake = w > 0;
       const life = lifetime * u.todayShare;
-      const channels =
-        u.panels === 2
-          ? [
-              { powerW: Math.round(w * 0.52), lifetimeWh: life * 0.52 },
-              { powerW: w - Math.round(w * 0.52), lifetimeWh: life * 0.48 },
-            ]
-          : [
-              { powerW: w, lifetimeWh: life },
-              { powerW: 0, lifetimeWh: 6 },
-            ];
+      const channels = [
+        { powerW: Math.round(w * 0.52), lifetimeWh: life * 0.52 },
+        { powerW: w - Math.round(w * 0.52), lifetimeWh: life * 0.48 },
+      ];
       return {
         id: u.id,
         name: u.name,
