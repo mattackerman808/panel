@@ -254,6 +254,22 @@ export const CIRCUIT_ACTIVE_W = 15;
 
 const firstSpace = (spaces: string) => Number.parseInt(spaces.split(',')[0] ?? '', 10) || 999;
 
+/** Whether `c` is the circuit plug-in microinverters feed (by name,
+ *  PANEL_PLUGIN_SOLAR_CIRCUIT). */
+export function isPlugInCircuit(c: SpanCircuit, plugInCircuit: string | null | undefined): boolean {
+  const on = plugInCircuit?.trim().toLowerCase();
+  return !!on && c.name.trim().toLowerCase() === on;
+}
+
+/** A circuit's energy so far today. SPAN meters the plug-in circuit net of
+ *  the inverters, so that one gets today's plug-in output added back
+ *  (assumes the circuit never runs net-negative — its backfeed would land
+ *  in SPAN's imported counter and this would overcount by that much). */
+export function circuitTodayWh(c: SpanCircuit, pw: PowerwallInfo | null, plugInCircuit: string | null | undefined): number | null {
+  if (c.todayWh == null) return null;
+  return c.todayWh + (isPlugInCircuit(c, plugInCircuit) ? (pw?.today?.plugInSolarWh ?? 0) : 0);
+}
+
 /** Rows for the circuit flow diagram, in breaker order so the layout stays
  *  put instead of reshuffling with every change in load. Circuits that
  *  feed the panel (the Powerwall's backfeed breaker) are left out — they
@@ -274,8 +290,8 @@ export function circuitRows(
   // circuit named, give it its true draw; otherwise keep the output out of
   // the Unmetered gap — it is measured, just not by SPAN.
   const plugInW = pw?.plugInSolarW ?? 0;
-  const plugOn = opts.plugInCircuit?.trim().toLowerCase() || null;
-  const isPlugIn = (c: SpanCircuit) => plugOn != null && c.name.trim().toLowerCase() === plugOn;
+  const isPlugIn = (c: SpanCircuit) => isPlugInCircuit(c, opts.plugInCircuit);
+  const todayWh = (c: SpanCircuit) => circuitTodayWh(c, pw, opts.plugInCircuit);
   const draw = (c: SpanCircuit) => Math.max(0, c.powerW + (isPlugIn(c) ? plugInW : 0));
   // The plug-in circuit can backfeed enough to be classed as a source; it
   // is still a load.
@@ -298,7 +314,7 @@ export function circuitRows(
         key: c.id,
         name: c.name,
         watts,
-        todayWh: c.todayWh,
+        todayWh: todayWh(c),
         capacityW: c.ratingA ? c.ratingA * 120 * poles : null,
         ratingA: c.ratingA,
         kind: 'circuit',
@@ -333,7 +349,7 @@ export function circuitRows(
       key: 'other',
       name: `${folded.length} other circuits`,
       watts,
-      todayWh: known.length ? known.reduce((a, c) => a + (c.todayWh ?? 0), 0) : null,
+      todayWh: known.length ? known.reduce((a, c) => a + (todayWh(c) ?? 0), 0) : null,
       capacityW: null,
       ratingA: null,
       kind: 'other',
