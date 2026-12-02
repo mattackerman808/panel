@@ -1,6 +1,6 @@
 <script lang="ts">
   import { panel } from '$lib/store.svelte';
-  import { circuitRows } from '$lib/derive';
+  import { circuitRows, circuitTodayWh, isPlugInCircuit } from '$lib/derive';
   import { kwh, num, relativeTime } from '$lib/format';
   import type { RankedRow } from '$lib/ui';
   import Panel from '$lib/components/Panel.svelte';
@@ -28,12 +28,15 @@
   const rows = $derived(
     circuitRows(span, panel.powerwall, { ups: panel.ups, upsCircuit: panel.ui.upsCircuit ?? null, plugInCircuit: panel.ui.plugInSolarCircuit ?? null, maxRows: compact.current ? 99 : undefined }),
   );
+  // Same load set and plug-in correction as the flow's cards.
   const today = $derived<RankedRow[]>(
     (span?.circuits ?? [])
-      .filter((c) => !c.source && c.todayWh != null && c.todayWh > 0)
-      .sort((a, b) => (b.todayWh ?? 0) - (a.todayWh ?? 0))
+      .filter((c) => !c.source || isPlugInCircuit(c, panel.ui.plugInSolarCircuit))
+      .map((c) => ({ c, wh: circuitTodayWh(c, panel.powerwall, panel.ui.plugInSolarCircuit) }))
+      .filter((r): r is { c: typeof r.c; wh: number } => r.wh != null && r.wh > 0)
+      .sort((a, b) => b.wh - a.wh)
       .slice(0, 10)
-      .map((c) => ({ id: c.id, label: c.name, value: c.todayWh ?? 0, text: kwh(c.todayWh).replace(' kWh', ''), unit: 'kWh' })),
+      .map(({ c, wh }) => ({ id: c.id, label: c.name, value: wh, text: kwh(wh).replace(' kWh', ''), unit: 'kWh' })),
   );
   const legTone = (a: number | null) => {
     const r = span?.serviceRatingA ?? 0;
