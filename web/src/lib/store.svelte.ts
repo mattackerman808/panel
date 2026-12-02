@@ -7,6 +7,7 @@ import type {
   Features,
   GatewaySample,
   HealthSubsystem,
+  HomeAssistantInfo,
   NetworkDevice,
   MicroinverterInfo,
   PanelEvent,
@@ -74,6 +75,7 @@ class PanelStore {
   powerwallHistory = $state<PowerwallSample[]>([]);
   /** Daily energy totals, oldest first. */
   energyDaily = $state<EnergyDay[]>([]);
+  homeAssistant = $state<HomeAssistantInfo>({ status: 'unconfigured', updatedAt: null, thermostats: [] });
   span = $state<SpanInfo | null>(null);
   microinverters = $state<MicroinverterInfo[]>([]);
   /** Newest first. */
@@ -117,6 +119,7 @@ class PanelStore {
     this.energyDaily = s.energyDaily ?? [];
     this.span = s.span ?? null;
     this.microinverters = s.microinverters ?? [];
+    this.homeAssistant = s.homeAssistant ?? { status: 'unconfigured', updatedAt: null, thermostats: [] };
     this.events = (s.events ?? []).slice(0, MAX_EVENTS);
     this.features = { ...DEFAULT_FEATURES, ...(s.features ?? {}) };
     this.lastTickAt = s.ts;
@@ -136,6 +139,7 @@ class PanelStore {
     if (t.energyDaily) this.energyDaily = t.energyDaily;
     if (t.span) this.span = t.span;
     if (t.microinverters) this.microinverters = t.microinverters;
+    if (t.homeAssistant) this.homeAssistant = t.homeAssistant;
     if (t.powerwallSample) this.powerwallHistory = tail([...this.powerwallHistory, t.powerwallSample], MAX_POWERWALL_HISTORY);
     if (t.features) this.features = { ...DEFAULT_FEATURES, ...t.features };
 

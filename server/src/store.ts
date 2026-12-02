@@ -10,6 +10,7 @@ import type {
   Features,
   GatewaySample,
   HealthSubsystem,
+  HomeAssistantInfo,
   NetworkDevice,
   PanelEvent,
   MicroinverterInfo,
@@ -72,6 +73,7 @@ const state = {
   featuresDirty: false,
 };
 
+let homeAssistant: HomeAssistantInfo = { status: 'unconfigured', updatedAt: null, thermostats: [] };
 const listeners = new Set<Listener>();
 const events = new EventLog();
 /** Events raised between ticks (e.g. by the poller's recovery loop); flushed
@@ -236,6 +238,11 @@ export const store = {
     const ev = events.push(input);
     pendingEvents.push(ev);
     return ev;
+  },
+
+  setHomeAssistant(info: HomeAssistantInfo): void {
+    homeAssistant = info;
+    for (const listener of listeners) listener({ ts: Date.now(), wans: state.wans, samples: [], homeAssistant: info });
   },
 
   pushTick(
@@ -428,6 +435,7 @@ export const store = {
       energyDaily: state.energyDaily,
       span: state.span,
       microinverters: state.microinverters,
+      homeAssistant,
       events: events.recent(50),
       features: { ...state.features },
     };
