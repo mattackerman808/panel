@@ -37,6 +37,8 @@ export class SpanClient {
   /** device id → property path ("meter/active-power", "$state") → payload */
   private tree = new Map<string, Map<string, string>>();
   private types = new Map<string, string>();
+  /** device id → when it last published anything */
+  private seenAt = new Map<string, number>();
   private connected = false;
   private lastMessageAt = 0;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -116,6 +118,13 @@ export class SpanClient {
     const prop = parts.slice(3).join('/');
     let props = this.tree.get(dev);
     if (!props) this.tree.set(dev, (props = new Map()));
+    this.seenAt.set(dev, Date.now());
+    // An empty retained payload is MQTT's way of deleting a topic.
+    if (value === '') {
+      props.delete(prop);
+      if (prop === '$description') this.types.delete(dev);
+      return;
+    }
     props.set(prop, value);
     if (prop === '$description') {
       try {
@@ -139,6 +148,24 @@ export class SpanClient {
     return out;
   }
 
+  /** Circuit devices, one per breaker position. A firmware update can
+   *  republish every circuit under new device ids (r202645 turned
+   *  `circuit-N` into `xg-…-1-16-N`) while the old ids linger — in this
+   *  tree, or retained on the broker — frozen at their last reading, which
+   *  showed every circuit twice. Where two devices claim the same spaces,
+   *  the one heard from most recently wins. (The loser is hidden, not
+   *  deleted: a device's `$description` only arrives on subscribe.) */
+  private circuitDevices(): Array<[string, Map<string, string>]> {
+    const bySpaces = new Map<string, [string, Map<string, string>]>();
+    const seen = (id: string) => this.seenAt.get(id) ?? 0;
+    for (const d of this.devicesOfType('circuit')) {
+      const key = d[1].get('info/spaces') || d[0];
+      const prev = bySpaces.get(key);
+      if (!prev || seen(d[0]) > seen(prev[0])) bySpaces.set(key, d);
+    }
+    return [...bySpaces.values()];
+  }
+
   /** Normalized snapshot, or null before the first full tree arrives. */
   info(now = Date.now()): SpanInfo | null {
     const panel = this.devicesOfType('distribution-enclosure')[0]?.[1];
@@ -147,21 +174,24 @@ export class SpanClient {
     const bess = this.devicesOfType('bess')[0]?.[1];
     const state = panel.get('$state');
 
-    const circuits: SpanCircuit[] = this.devicesOfType('circuit').map(([id, p]) => {
+    const circuits: SpanCircuit[] = this.circuitDevices().map(([id, p]) => {
       const imported = num(p.get('meter/imported-energy')) ?? 0;
       const exported = num(p.get('meter/exported-energy')) ?? 0;
       const relay = p.get('switch/relay');
+      const spaces = p.get('info/spaces') ?? '';
       return {
         id,
-        name: p.get('info/name')?.trim() || `Circuit ${p.get('info/spaces') ?? id}`,
-        spaces: p.get('info/spaces') ?? '',
+        name: p.get('info/name')?.trim() || `Circuit ${spaces || id}`,
+        spaces,
         powerW: Math.round(-(num(p.get('meter/active-power')) ?? 0)),
         ratingA: num(p.get('breaker/rating')),
         relay: relay === 'OPEN' || relay === 'CLOSED' ? relay : 'UNKNOWN',
         // Mostly backfeeding over its life: a battery/inverter breaker.
         // The small floor keeps a load's metering noise from qualifying.
         source: imported > 5_000 && imported > 0.1 * exported,
-        todayWh: this.ledger.add(id, exported, now),
+        // Booked by breaker position, which outlives a device id change
+        // (the lifetime counter carries straight over to the new id).
+        todayWh: this.ledger.add(spaces ? `spaces:${spaces}` : id, exported, now, id),
       };
     });
     circuits.sort((a, b) => b.powerW - a.powerW);
@@ -189,7 +219,7 @@ export class SpanClient {
     if (!panel.has('shed-forecast/total-time-remaining') && !bess) return null;
     const conf = panel.get('shed-forecast/confidence');
     let sheddable = 0;
-    for (const [, p] of this.devicesOfType('circuit')) {
+    for (const [, p] of this.circuitDevices()) {
       const pr = p.get('load-shed/priority');
       if (pr === 'OFF_GRID' || pr === 'SOC_THRESHOLD') sheddable++;
     }
@@ -237,11 +267,19 @@ class CircuitLedger {
     }
   }
 
-  /** Book `counterWh` for circuit `id`; returns today's total so far. */
-  add(id: string, counterWh: number, now: number): number | null {
+  /** Book `counterWh` under `id`; returns today's total so far. `legacyId`
+   *  is the key it was booked under before (the device id): the first time
+   *  `id` is seen it takes over that key's counter and today's total, so
+   *  the switch to breaker-position keys doesn't zero today. */
+  add(id: string, counterWh: number, now: number, legacyId?: string): number | null {
     const date = dayLabel(now);
-    const last = this.state.last[id];
     const day = (this.state.days[date] ??= {});
+    if (this.state.last[id] == null && legacyId && legacyId !== id && this.state.last[legacyId] != null) {
+      this.state.last[id] = this.state.last[legacyId]!;
+      if (day[legacyId] != null) day[id] = day[legacyId]!;
+      this.dirty = true;
+    }
+    const last = this.state.last[id];
     if (last != null) {
       const d = counterWh - last;
       if (d > 0 && d <= MAX_DELTA_WH) {

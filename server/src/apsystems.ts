@@ -51,6 +51,12 @@ const SLOW_MS = 60_000;
 /** Once it stops answering (dusk), probe at this pace instead of every poll. */
 const ASLEEP_RETRY_MS = 60_000;
 const TIMEOUT_MS = 9_000;
+/** While awake, a failed read within this long of the last good one is a
+ *  Wi-Fi blip, not dusk: hold the last reading and try again next poll.
+ *  (West's link sees 0.3–1 s pings and 1–5 s replies; one read in a few
+ *  dozen times out, and dropping to 0 W for a minute each time made its
+ *  sparkline a comb.) */
+const MISS_GRACE_MS = 45_000;
 /** Ignore alarm / output flags for this long after it starts answering. */
 const WAKE_GRACE_MS = 5 * 60_000;
 
@@ -159,6 +165,9 @@ export class Ez1Client {
       };
       return { info: this.info, lifetimeWh: lifetime };
     } catch (e) {
+      if (this.info.reachable && this.info.updatedAt != null && now - this.info.updatedAt < MISS_GRACE_MS) {
+        return null;
+      }
       // Expected every evening (and whenever the panels lose power): one
       // info line on the transition, nothing per retry.
       if (this.info.reachable) console.log(`[apsystems] ${this.info.name} asleep (not answering: ${e instanceof Error ? e.message : e})`);
