@@ -407,8 +407,9 @@ export type MicroinverterInfo = {
   channels: MicroinverterChannel[];
   /** Panels wired to the unit, when its channels don't map one to one (a
    *  Tuya SMI800W combines both connectors into one input and won't run on
-   *  one panel). The UI counts these instead of producing channels. Absent
-   *  for EZ1s: one channel per panel. */
+   *  one panel). The UI states the wiring ("2 panels on one input"); it
+   *  cannot say which of them produce. Absent for EZ1s: one channel per
+   *  panel. */
   panels?: number;
   /** Produced so far in the local day, Wh (null until baselined). */
   todayWh: number | null;
