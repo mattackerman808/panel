@@ -50,6 +50,12 @@ const hasHost = !!process.env.UDM_HOST;
 const uiPages = list(process.env.PANEL_UI_PAGES);
 
 export const config = {
+  homeAssistant: {
+    url: process.env.HA_URL ?? '',
+    token: process.env.HA_TOKEN ?? '',
+    // Explicit allowlist avoids publishing unrelated household entities.
+    climateEntities: list(process.env.HA_CLIMATE_ENTITIES) ?? [],
+  },
   port: num(process.env.PORT, 4000),
   host: process.env.HOST ?? '0.0.0.0',
   mock: mockEnv || !hasHost || (!hasApiKey && !hasUserPass),

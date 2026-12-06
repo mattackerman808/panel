@@ -6,6 +6,35 @@
  *  (the UI degrades when a field is missing) so an older server can still
  *  drive a newer UI during a rolling upgrade. */
 
+export type HomeAssistantInfo = {
+  status: 'unconfigured' | 'connecting' | 'online' | 'unauthorized' | 'unreachable';
+  updatedAt: number | null;
+  thermostats: ThermostatInfo[];
+};
+export type ThermostatInfo = {
+  id: string;
+  name: string;
+  state: string;
+  action: string | null;
+  temperature: number | null;
+  target: number | null;
+  targetLow: number | null;
+  targetHigh: number | null;
+  humidity: number | null;
+  unit: string | null;
+  updatedAt: string | null;
+};
+
+export type ThermostatHistoryPoint = Pick<ThermostatInfo, 'temperature' | 'target' | 'targetLow' | 'targetHigh' | 'humidity' | 'action' | 'unit'> & {
+  ts: number;
+};
+
+export type HomeAssistantHistory = {
+  from: number;
+  to: number;
+  entities: Record<string, ThermostatHistoryPoint[]>;
+};
+
 /** `degraded` maps the controller's `warning` health state (e.g. failover
  *  active, packet loss on the monitors) — up, but not healthy. */
 export type WanStatus = 'ok' | 'degraded' | 'down' | 'unknown';
@@ -570,6 +599,7 @@ export type Snapshot = {
   energyDaily: EnergyDay[];
   span: SpanInfo | null;
   microinverters: MicroinverterInfo[];
+  homeAssistant?: HomeAssistantInfo;
   events: PanelEvent[];
   features: Features;
 };
@@ -594,6 +624,7 @@ export type Tick = {
   energyDaily?: EnergyDay[];
   span?: SpanInfo;
   microinverters?: MicroinverterInfo[];
+  homeAssistant?: HomeAssistantInfo;
   /** Events raised during this tick (already appended to the log). */
   events?: PanelEvent[];
   /** Sent whenever a subsystem comes up or goes away. */

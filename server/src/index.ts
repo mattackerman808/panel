@@ -1,3 +1,4 @@
+import { startHomeAssistant } from './home-assistant.js';
 import { config } from './config.js';
 import { startPoller } from './poller.js';
 import { createServer } from './server.js';
@@ -15,6 +16,7 @@ async function main() {
   console.log(`[panel] listening on http://${config.host}:${config.port}`);
   console.log(`[panel] websocket on ws://${config.host}:${config.port}/ws`);
   console.log(`[panel] mode: ${config.mock ? 'MOCK' : 'LIVE'}`);
+  startHomeAssistant();
   void startPoller().catch((err) => {
     console.error('[panel] poller failed to start:', err);
   });
