@@ -18,6 +18,7 @@ import type {
   WanStatus,
 } from './types.js';
 import { Ez1Client } from './apsystems.js';
+import { TuyaInverterClient, parseLocalKey } from './tuya.js';
 import { EnergyLedger, PowerwallClient } from './powerwall.js';
 import { SpanClient } from './span.js';
 import { UpsClient } from './ups.js';
@@ -152,7 +153,7 @@ export async function startPoller(): Promise<void> {
       controllerAvailable: unifiOk,
       powerwallAvailable: config.powerwall.enabled,
       spanAvailable: config.span.enabled,
-      microinvertersAvailable: config.apsystems.enabled,
+      microinvertersAvailable: config.apsystems.enabled || config.tuyaInverters.hosts.length > 0,
     });
   };
   publishFeatures(false);
@@ -192,8 +193,22 @@ export async function startPoller(): Promise<void> {
   let ez1At = 0;
   let ez1Shipped = '';
   if (ez1Clients.length) console.log(`[poller] APsystems EZ1 enabled at ${config.apsystems.hosts.join(', ')}`);
+  // Tuya-module inverters hold one persistent connection each and are
+  // listed after the EZ1s (their order is the "Solar by system" order).
+  const tuyaClients = config.tuyaInverters.hosts.flatMap((host, i) => {
+    const t = config.tuyaInverters;
+    const key = t.keys[i] ? parseLocalKey(t.keys[i]!) : null;
+    if (!t.ids[i] || !key) {
+      console.error(`[poller] Tuya inverter ${host}: needs TUYA_INVERTER_IDS and a 16-byte TUYA_INVERTER_KEYS entry; skipped`);
+      return [];
+    }
+    const n = ez1Clients.length + i + 1;
+    const name = t.names[i] ?? (ez1Clients.length + t.hosts.length > 1 ? `Plug-in solar ${n}` : 'Plug-in solar');
+    return [new TuyaInverterClient({ host, deviceId: t.ids[i]!, key, name })];
+  });
+  if (tuyaClients.length) console.log(`[poller] Tuya inverters enabled at ${tuyaClients.map((c) => c.host).join(', ')}`);
 
-  const ledger = powerwallClient || ez1Clients.length ? new EnergyLedger() : null;
+  const ledger = powerwallClient || ez1Clients.length || tuyaClients.length ? new EnergyLedger() : null;
   let lastPowerwall: PowerwallInfo | null = null;
   /** A Powerwall reading from this tick, before plug-in solar is folded in. */
   let pwFresh: Omit<PowerwallInfo, 'today'> | null = null;
@@ -581,9 +596,15 @@ export async function startPoller(): Promise<void> {
           .catch((e) => console.error('[apsystems] booking error', e instanceof Error ? e.message : e));
       }
     }
+    // Tuya inverters push on their own; drain what they reported.
+    for (const c of tuyaClients) {
+      c.tick(now);
+      const wh = c.takeWh();
+      if (wh > 0 && ledger) ledger.addPlugInWh(c.host, wh, !!powerwallClient);
+    }
     await Promise.all(tasks);
 
-    const inverters = ez1Clients.map((c) => {
+    const inverters = [...ez1Clients, ...tuyaClients].map((c) => {
       const m = c.current();
       const wh = ledger?.plugInToday(m.host) ?? null;
       return { ...m, todayWh: wh == null ? null : Math.round(wh) };
@@ -592,11 +613,12 @@ export async function startPoller(): Promise<void> {
     if (pwFresh && ledger) {
       // The gateway reads plug-in output as less home load: add it back to
       // home, and count it as solar. Grid and battery are already right.
-      const r: Omit<PowerwallInfo, 'today'> = ez1Clients.length
+      const plugIns = ez1Clients.length + tuyaClients.length > 0;
+      const r: Omit<PowerwallInfo, 'today'> = plugIns
         ? { ...pwFresh, solarW: pwFresh.solarW + plugInW, homeW: pwFresh.homeW + plugInW, plugInSolarW: plugInW }
         : pwFresh;
       const plugInByHost = Object.fromEntries(inverters.map((m) => [m.host, m.reachable ? m.powerW : 0]));
-      powerwallSample = ledger.addReading(ez1Clients.length ? { ...r, plugInByHost } : r, r.updatedAt) ?? powerwallSample;
+      powerwallSample = ledger.addReading(plugIns ? { ...r, plugInByHost } : r, r.updatedAt) ?? powerwallSample;
       lastPowerwall = { ...r, today: ledger.today() };
       pwFresh = null;
     }

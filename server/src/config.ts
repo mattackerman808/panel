@@ -118,6 +118,17 @@ export const config = {
     names: list(process.env.APSYSTEMS_NAMES),
     port: num(process.env.APSYSTEMS_PORT, 8050),
   },
+  // Tuya-module plug-in microinverters (e.g. SMI800W in Smart Life) over
+  // Tuya's local protocol 3.5 on :6668. Comma lists in the same order: the
+  // host (give it a DHCP reservation), the Tuya device id, the local key
+  // (from `tinytuya wizard`; write it as hex:<32 hex digits> — raw keys hold
+  // punctuation, commas included), and optional names. Read-only.
+  tuyaInverters: {
+    hosts: list(process.env.TUYA_INVERTER_HOSTS),
+    ids: list(process.env.TUYA_INVERTER_IDS),
+    keys: list(process.env.TUYA_INVERTER_KEYS),
+    names: list(process.env.TUYA_INVERTER_NAMES),
+  },
   // SPAN smart panel over its local v2 API. Disabled unless SPAN_HOST is
   // set. SPAN_PASSPHRASE comes from the SPAN Home app (On-premise settings
   // → Local network) and is the panel's MQTT broker password; the server

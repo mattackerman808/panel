@@ -302,6 +302,19 @@ export class EnergyLedger {
     // counter doesn't move while it sleeps); a bigger jump is a rebase.
     const maxD = (PLUG_IN_MAX_W * Math.max(0, at - prev.at)) / 3_600_000 + 5;
     if (d <= 0 || d > maxD) return;
+    this.bookPlugIn(host, d, intoSite, now);
+  }
+
+  /** Book energy a plug-in inverter reported directly, Wh — for units with
+   *  no lifetime counter (Tuya: one report per 30 s push). Same booking as
+   *  addPlugIn(); the caller has already sanity-capped `wh`. */
+  addPlugInWh(host: string, wh: number, intoSite: boolean, now = new Date()): void {
+    if (!(wh > 0)) return;
+    this.bookPlugIn(host, wh, intoSite, now);
+  }
+
+  private bookPlugIn(host: string, d: number, intoSite: boolean, now: Date): void {
+    this.dirty = true;
     const date = dayLabel(now);
     const hosts = (this.state.plugInDays[date] ??= {});
     hosts[host] = (hosts[host] ?? 0) + d;
@@ -315,8 +328,11 @@ export class EnergyLedger {
 
   /** Wh a plug-in inverter produced today; null before its first baseline. */
   plugInToday(host: string, now = new Date()): number | null {
-    if (!this.state.plugInLast[host]) return null;
-    return this.state.plugInDays[dayLabel(now)]?.[host] ?? 0;
+    const today = this.state.plugInDays[dayLabel(now)]?.[host];
+    if (today != null) return today;
+    // Counter-less units (Tuya) never get a plugInLast: known once booked.
+    const known = this.state.plugInLast[host] || Object.values(this.state.plugInDays).some((d) => host in d);
+    return known ? 0 : null;
   }
 
   /** Fold a live reading into the current minute; returns the finished

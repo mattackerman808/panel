@@ -384,11 +384,12 @@ export type PowerwallInfo = {
 /** One DC input (panel) on a microinverter. */
 export type MicroinverterChannel = {
   powerW: number;
-  /** The inverter's own lifetime counter, Wh. */
-  lifetimeWh: number;
+  /** The inverter's own lifetime counter, Wh (null: it has none — Tuya). */
+  lifetimeWh: number | null;
 };
 
-/** A plug-in microinverter (APsystems EZ1) read over its local API. It runs
+/** A plug-in microinverter (APsystems EZ1 over its HTTP API, or a Tuya-module
+ *  unit over Tuya's local protocol) read over the LAN. It runs
  *  off its panels, so it is unreachable every night: that is normal, not
  *  an outage, and raises no event. */
 export type MicroinverterInfo = {
