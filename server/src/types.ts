@@ -405,6 +405,11 @@ export type MicroinverterInfo = {
   /** Live AC output, W (sum of the channels). */
   powerW: number;
   channels: MicroinverterChannel[];
+  /** Panels wired to the unit, when its channels don't map one to one (a
+   *  Tuya SMI800W combines both connectors into one input and won't run on
+   *  one panel). The UI counts these instead of producing channels. Absent
+   *  for EZ1s: one channel per panel. */
+  panels?: number;
   /** Produced so far in the local day, Wh (null until baselined). */
   todayWh: number | null;
   /** Output relay as the inverter reports it; null until read. */

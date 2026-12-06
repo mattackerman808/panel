@@ -994,7 +994,7 @@ function createMockEnergy() {
    *  the site's solar (it is already inside solarW/homeW, as on the live
    *  server), asleep at night. As on the live site: the EZ1s have two
    *  panels each, East leading in the morning and West catching up in the
-   *  afternoon; Garage (Tuya) has one input in use and no lifetime counter. */
+   *  afternoon; Garage (Tuya) has two panels on one input and no lifetime counter. */
   const PLUG_IN_SHARE = 0.05;
   function plugInW(t: number): number {
     return Math.min(1_000, Math.round(solarW(t) * PLUG_IN_SHARE));
@@ -1030,10 +1030,7 @@ function createMockEnergy() {
       const life = lifetime * u.todayShare;
       const tuya = u.name === 'Garage';
       const channels = tuya
-        ? [
-            { powerW: w, lifetimeWh: null },
-            { powerW: 0, lifetimeWh: null },
-          ]
+        ? [{ powerW: w, lifetimeWh: null }]
         : [
             { powerW: Math.round(w * 0.52), lifetimeWh: life * 0.52 },
             { powerW: w - Math.round(w * 0.52), lifetimeWh: life * 0.48 },
@@ -1046,6 +1043,7 @@ function createMockEnergy() {
         model: tuya ? null : 'EZ1-LV',
         firmware: u.firmware,
         maxPowerW: tuya ? null : 1000,
+        ...(tuya ? { panels: 2 } : {}),
         powerW: w,
         channels,
         todayWh: Math.round(todayWh * u.todayShare),

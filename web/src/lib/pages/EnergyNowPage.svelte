@@ -36,7 +36,9 @@
     const what = perUnit ? 'plug-in, ' : '';
     const awake = units.filter((m) => m.reachable);
     if (!awake.length) return `${what}asleep, no sun on the panel`;
-    const on = awake.flatMap((m) => m.channels).filter((c) => c.powerW > 0).length;
+    // A unit with a configured panel count (one combined input) counts all
+    // of them while it produces; otherwise one channel = one panel.
+    const on = awake.reduce((n, m) => n + (m.panels != null ? (m.powerW > 0 ? m.panels : 0) : m.channels.filter((c) => c.powerW > 0).length), 0);
     return `${perUnit ? 'plug-in' : (awake[0]!.model ?? 'EZ1')}, ${on} panel${on === 1 ? '' : 's'} producing`;
   }
   const systemNote = (sys: SolarSystem) => (sys.kind === 'roof' ? 'roof, via the Powerwall' : plugIn.length > 1 && sys.inverter ? plugInNote([sys.inverter], true) : plugInNote(plugIn, false));
