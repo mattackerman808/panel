@@ -24,7 +24,10 @@ import type { MicroinverterChannel, MicroinverterInfo } from './types.js';
  *
  *  Data points (cloud data model; most values ×100):
  *    6 switch · 7 fault bitmap · 101/102 PV V/A · 104/105 AC V/A
- *    107 °C · 108 energy · 111 serial · 114/115 second input V/A · 116 Hz
+ *    107 °C · 108 energy · 111 serial · 116 Hz
+ *  (114/115 "pv1" V/A sit at 0.50 V / 0.01 A forever on an SMI800W: its two
+ *  connectors feed one input — it won't start on one panel — reported as
+ *  101/102. So it is one channel, and the panel count comes from config.)
  *  The live AC figure is V × A, which is what the Smart Life app shows.
  *  DP 108 ("electric") is **the energy made in the last 30 s report, in
  *  Wh ×100**: it is in every push, changed or not, and the cloud's "today"
@@ -166,7 +169,7 @@ export class TuyaInverterClient {
   private keyWarned = false;
   private tcpUp = false;
 
-  constructor(opts: { host: string; deviceId: string; key: Buffer; name: string }) {
+  constructor(opts: { host: string; deviceId: string; key: Buffer; name: string; panels?: number }) {
     this.host = opts.host;
     this.id = opts.deviceId;
     this.key = opts.key;
@@ -180,6 +183,7 @@ export class TuyaInverterClient {
       maxPowerW: null,
       powerW: 0,
       channels: [],
+      ...(opts.panels ? { panels: opts.panels } : {}),
       todayWh: null,
       outputOn: null,
       alarms: [],
@@ -332,14 +336,8 @@ export class TuyaInverterClient {
   private update(now: number): void {
     const v = (k: string, scale = 100) => (num(this.dps[k]) ?? 0) / scale;
     const acW = v('104') * v('105');
-    const dc = [v('101') * v('102'), v('114') * v('115')];
-    const dcTotal = dc[0]! + dc[1]!;
-    // Split the AC output across the inputs by their DC share, so the
-    // channels add up to powerW as an EZ1's do.
-    const channels: MicroinverterChannel[] = dc.map((w) => ({
-      powerW: dcTotal > 1 ? Math.round((acW * w) / dcTotal) : 0,
-      lifetimeWh: null,
-    }));
+    // One input (both connectors), carrying the whole AC output.
+    const channels: MicroinverterChannel[] = [{ powerW: Math.max(0, Math.round(acW)), lifetimeWh: null }];
     if (!this.info.reachable) {
       console.log(`[tuya] ${this.info.name} awake`);
       this.awakeSince = now;

@@ -204,7 +204,8 @@ export async function startPoller(): Promise<void> {
     }
     const n = ez1Clients.length + i + 1;
     const name = t.names[i] ?? (ez1Clients.length + t.hosts.length > 1 ? `Plug-in solar ${n}` : 'Plug-in solar');
-    return [new TuyaInverterClient({ host, deviceId: t.ids[i]!, key, name })];
+    const panels = t.panels[i];
+    return [new TuyaInverterClient({ host, deviceId: t.ids[i]!, key, name, panels: panels && panels > 0 ? panels : undefined })];
   });
   if (tuyaClients.length) console.log(`[poller] Tuya inverters enabled at ${tuyaClients.map((c) => c.host).join(', ')}`);
 

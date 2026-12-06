@@ -36,7 +36,10 @@
     const what = perUnit ? 'plug-in, ' : '';
     const awake = units.filter((m) => m.reachable);
     if (!awake.length) return `${what}asleep, no sun on the panel`;
-    const on = awake.flatMap((m) => m.channels).filter((c) => c.powerW > 0).length;
+    // A unit whose panels share one input (Tuya SMI800W) can't tell which
+    // panels produce: state the wiring, never claim they all do.
+    if (perUnit && awake[0]!.panels != null) return `plug-in, ${awake[0]!.panels} panels on one input`;
+    const on = awake.reduce((n, m) => n + m.channels.filter((c) => c.powerW > 0).length, 0);
     return `${perUnit ? 'plug-in' : (awake[0]!.model ?? 'EZ1')}, ${on} panel${on === 1 ? '' : 's'} producing`;
   }
   const systemNote = (sys: SolarSystem) => (sys.kind === 'roof' ? 'roof, via the Powerwall' : plugIn.length > 1 && sys.inverter ? plugInNote([sys.inverter], true) : plugInNote(plugIn, false));

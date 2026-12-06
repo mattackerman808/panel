@@ -128,6 +128,9 @@ export const config = {
     ids: list(process.env.TUYA_INVERTER_IDS),
     keys: list(process.env.TUYA_INVERTER_KEYS),
     names: list(process.env.TUYA_INVERTER_NAMES),
+    // Panels on each unit (its connectors feed one input, so the data
+    // can't count them). Optional.
+    panels: list(process.env.TUYA_INVERTER_PANELS).map((s) => Number(s)),
   },
   // SPAN smart panel over its local v2 API. Disabled unless SPAN_HOST is
   // set. SPAN_PASSPHRASE comes from the SPAN Home app (On-premise settings
