@@ -9,6 +9,7 @@ import type {
   HealthSubsystem,
   NetworkDevice,
   MicroinverterInfo,
+  SubmeterInfo,
   PanelEvent,
   PowerwallInfo,
   PowerwallSample,
@@ -40,6 +41,7 @@ const DEFAULT_FEATURES: Features = {
   powerwallAvailable: false,
   spanAvailable: false,
   microinvertersAvailable: false,
+  submeterAvailable: false,
 };
 
 const DEFAULT_UI: UiConfig = { siteName: 'Network', pages: null, dwellMs: 24_000 };
@@ -76,6 +78,7 @@ class PanelStore {
   energyDaily = $state<EnergyDay[]>([]);
   span = $state<SpanInfo | null>(null);
   microinverters = $state<MicroinverterInfo[]>([]);
+  submeter = $state<SubmeterInfo | null>(null);
   /** Newest first. */
   events = $state<PanelEvent[]>([]);
   features = $state<Features>(DEFAULT_FEATURES);
@@ -117,6 +120,7 @@ class PanelStore {
     this.energyDaily = s.energyDaily ?? [];
     this.span = s.span ?? null;
     this.microinverters = s.microinverters ?? [];
+    this.submeter = s.submeter ?? null;
     this.events = (s.events ?? []).slice(0, MAX_EVENTS);
     this.features = { ...DEFAULT_FEATURES, ...(s.features ?? {}) };
     this.lastTickAt = s.ts;
@@ -136,6 +140,7 @@ class PanelStore {
     if (t.energyDaily) this.energyDaily = t.energyDaily;
     if (t.span) this.span = t.span;
     if (t.microinverters) this.microinverters = t.microinverters;
+    if (t.submeter) this.submeter = t.submeter;
     if (t.powerwallSample) this.powerwallHistory = tail([...this.powerwallHistory, t.powerwallSample], MAX_POWERWALL_HISTORY);
     if (t.features) this.features = { ...DEFAULT_FEATURES, ...t.features };
 

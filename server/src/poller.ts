@@ -21,6 +21,7 @@ import { Ez1Client } from './apsystems.js';
 import { TuyaInverterClient, parseLocalKey } from './tuya.js';
 import { EnergyLedger, PowerwallClient } from './powerwall.js';
 import { SpanClient } from './span.js';
+import { RefossClient, parseCircuits, parseClamps } from './refoss.js';
 import { UpsClient } from './ups.js';
 import { type GatewayWanDetails, UnifiClient } from './unifi.js';
 
@@ -154,6 +155,7 @@ export async function startPoller(): Promise<void> {
       powerwallAvailable: config.powerwall.enabled,
       spanAvailable: config.span.enabled,
       microinvertersAvailable: config.apsystems.enabled || config.tuyaInverters.hosts.length > 0,
+      submeterAvailable: config.submeter.enabled,
     });
   };
   publishFeatures(false);
@@ -209,6 +211,23 @@ export async function startPoller(): Promise<void> {
   });
   if (tuyaClients.length) console.log(`[poller] Tuya inverters enabled at ${tuyaClients.map((c) => c.host).join(', ')}`);
 
+  // CT submeter (optional): polled fire-and-forget like the EZ1s.
+  const sm = config.submeter;
+  const submeterClient = sm.enabled
+    ? new RefossClient({
+        host: sm.host,
+        name: sm.name,
+        spanCircuit: sm.spanCircuit,
+        main: sm.main ? parseClamps('Main', sm.main) : null,
+        circuits: parseCircuits(sm.circuits),
+        upsCircuit: sm.upsCircuit,
+        plugInCircuit: sm.plugInCircuit,
+      })
+    : null;
+  if (sm.enabled && sm.main && !parseClamps('Main', sm.main)) console.error(`[refoss] ignoring REFOSS_MAIN "${sm.main}" (want A1+B1)`);
+  if (submeterClient) console.log(`[poller] Refoss submeter enabled at ${sm.host}`);
+  let submeterAt = 0;
+  let submeterShipped = '';
   const ledger = powerwallClient || ez1Clients.length || tuyaClients.length ? new EnergyLedger() : null;
   let lastPowerwall: PowerwallInfo | null = null;
   /** A Powerwall reading from this tick, before plug-in solar is folded in. */
@@ -597,6 +616,10 @@ export async function startPoller(): Promise<void> {
           .catch((e) => console.error('[apsystems] booking error', e instanceof Error ? e.message : e));
       }
     }
+    if (submeterClient && now - submeterAt >= config.poll.submeterMs) {
+      submeterAt = now;
+      void submeterClient.poll(now);
+    }
     // Tuya inverters push on their own; drain what they reported.
     for (const c of tuyaClients) {
       c.tick(now);
@@ -623,6 +646,10 @@ export async function startPoller(): Promise<void> {
       lastPowerwall = { ...r, today: ledger.today() };
       pwFresh = null;
     }
+    const submeter = submeterClient?.current();
+    const submeterSig = submeter ? JSON.stringify(submeter) : '';
+    const submeterOut = submeter && submeterSig !== submeterShipped ? submeter : undefined;
+    submeterShipped = submeterSig;
     const invertersSig = JSON.stringify(inverters);
     const invertersOut = invertersSig !== ez1Shipped ? inverters : undefined;
     ez1Shipped = invertersSig;
@@ -744,6 +771,7 @@ export async function startPoller(): Promise<void> {
       energyDaily,
       span: spanClient?.info() ?? undefined,
       ...(invertersOut ? { microinverters: invertersOut } : {}),
+      ...(submeterOut ? { submeter: submeterOut } : {}),
     });
     usageDailyOut = null;
     powerwallSample = null;
@@ -778,6 +806,7 @@ async function startMockPoller(): Promise<void> {
     powerwallAvailable: true,
     spanAvailable: true,
     microinvertersAvailable: true,
+    submeterAvailable: true,
   });
   world.seedEvents((e) => store.recordEvent(e));
 
@@ -808,7 +837,7 @@ async function startMockPoller(): Promise<void> {
         ...(usageDue ? { usageDaily: world.usageDaily(t) } : {}),
         ...(clientsDue ? { clients: world.clients(t), dpi: apps, dpiCategories: categories } : {}),
         ...(slow ? { devices: world.devices(t), udm: world.udm(t), health: world.health(wans, t), ups: world.ups(t) } : {}),
-        ...(powerwallDue ? { powerwall: world.powerwall(t), span: world.span(t), microinverters: world.microinverters(t) } : {}),
+        ...(powerwallDue ? { powerwall: world.powerwall(t), span: world.span(t), microinverters: world.microinverters(t), submeter: world.submeter(t) } : {}),
         ...(minuteClosed ? { powerwallSample: world.powerwallSample(closedMinute), energyDaily: world.energyDaily(t) } : {}),
       },
       t,

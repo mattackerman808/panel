@@ -1,6 +1,6 @@
 import { buildTopology, type TopoEdge } from './topology.js';
 import { bps, formatUptime, pct, shortName } from './format.js';
-import type { Band, ClientStat, DeviceType, EnergyDay, MicroinverterInfo, NetworkDevice, PowerwallInfo, PowerwallSample, SpanCircuit, SpanInfo, UpsInfo, Wan, Features, EventSeverity } from './types.js';
+import type { Band, ClientStat, DeviceType, EnergyDay, MicroinverterInfo, NetworkDevice, PowerwallInfo, PowerwallSample, SpanCircuit, SpanInfo, SubmeterInfo, UpsInfo, Wan, Features, EventSeverity } from './types.js';
 
 /** Pure derivations over the snapshot: what needs attention, fleet rollups,
  *  link utilization. Kept out of the components so the thresholds live in one
@@ -279,7 +279,7 @@ export function circuitTodayWh(c: SpanCircuit, pw: PowerwallInfo | null, plugInC
 export function circuitRows(
   span: SpanInfo | null,
   pw: PowerwallInfo | null,
-  opts: { maxRows?: number; ups?: UpsInfo | null; upsCircuit?: UpsCircuit | null; plugInCircuit?: string | null } = {},
+  opts: { maxRows?: number; ups?: UpsInfo | null; upsCircuit?: UpsCircuit | null; plugInCircuit?: string | null; submeter?: SubmeterInfo | null } = {},
 ): CircuitRow[] {
   const maxRows = opts.maxRows ?? 14;
   if (!span) return [];
@@ -310,6 +310,7 @@ export function circuitRows(
     .map((c) => {
       const poles = c.spaces.split(',').filter(Boolean).length || 1;
       const watts = draw(c);
+      const sub = submeterSplits(opts.submeter, c) ? submeterParts(watts, submeterRows(opts.submeter!, { ups: opts.ups, pw })) : null;
       return {
         key: c.id,
         name: c.name,
@@ -340,6 +341,8 @@ export function circuitRows(
               ],
             }
           : {}),
+        // A submeter inside the circuit measures its parts: that split wins.
+        ...(sub ? { parts: sub } : {}),
       };
     });
   if (folded.length) {
@@ -372,6 +375,107 @@ export function circuitRows(
     });
   }
   return rows;
+}
+
+// --- submeter (CT clamps inside one SPAN circuit) ---
+
+export type SubmeterRow = {
+  key: string;
+  name: string;
+  /** Live draw, W; plug-in output added back on the circuit it feeds. */
+  watts: number;
+  todayWh: number | null;
+  ratingA: number | null;
+  /** The busiest clamp's current, A: what the circuit's breaker sees. */
+  peakA: number | null;
+  kind: 'circuit' | 'unmetered';
+  active: boolean;
+  /** Known split of the draw, as on CircuitRow. Sums to `watts`. */
+  parts?: Array<{ label: string; watts: number; measured: boolean }>;
+};
+
+const sameName = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether the submeter sits inside SPAN circuit `c` (and is answering). */
+export function submeterSplits(sub: SubmeterInfo | null | undefined, c: { name: string }): boolean {
+  return !!sub && sub.reachable && sameName(sub.spanCircuit, c.name);
+}
+
+/** The submeter's circuits as rows, in configured order, plus what its
+ *  main clamps carry that no circuit clamp sees. Where plug-in solar
+ *  enters, the clamps read the load net of it: today's output is added
+ *  back (live and today's energy). The UPS's circuit is split into its
+ *  measured output and the rest (conversion loss plus anything else on
+ *  that outlet). */
+export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw?: PowerwallInfo | null } = {}): SubmeterRow[] {
+  const plugInW = opts.pw?.plugInSolarW ?? 0;
+  const plugInWh = opts.pw?.today?.plugInSolarWh ?? 0;
+  const upsW = opts.ups?.reachable ? opts.ups.outputPowerW : null;
+  const peak = (a: number[]) => (a.length ? Math.max(...a) : null);
+  const rows: SubmeterRow[] = sub.circuits.map((c) => {
+    const plug = sameName(c.name, sub.plugInCircuit);
+    const watts = Math.max(0, c.powerW + (plug ? plugInW : 0));
+    const ups = sameName(c.name, sub.upsCircuit) && upsW != null;
+    return {
+      key: c.key,
+      name: c.name,
+      watts,
+      todayWh: c.todayWh == null ? null : Math.max(0, c.todayWh + (plug ? plugInWh : 0)),
+      ratingA: c.ratingA,
+      peakA: peak(c.currentA),
+      kind: 'circuit',
+      active: watts >= CIRCUIT_ACTIVE_W,
+      ...(ups
+        ? {
+            parts: [
+              { label: 'UPS output', watts: Math.min(upsW!, watts), measured: true },
+              { label: 'UPS loss + other', watts: Math.max(0, watts - upsW!), measured: false },
+            ],
+          }
+        : plug && plugInW > 0
+          ? {
+              parts: [
+                { label: 'From panel', watts: Math.max(0, c.powerW), measured: true },
+                { label: 'From plug-in', watts: Math.min(plugInW, watts), measured: true },
+              ],
+            }
+          : {}),
+    };
+  });
+  if (sub.main) {
+    // Net figures on both sides: plug-in output passes through the main
+    // clamps the same way it passes through its own circuit's.
+    const rest = sub.main.powerW - sub.circuits.reduce((a, c) => a + c.powerW, 0);
+    const known = sub.main.todayWh != null && sub.circuits.every((c) => c.todayWh != null);
+    if (rest >= CIRCUIT_ACTIVE_W) {
+      rows.push({
+        key: 'unclamped',
+        name: 'Not clamped',
+        watts: rest,
+        todayWh: known ? Math.max(0, sub.main.todayWh! - sub.circuits.reduce((a, c) => a + c.todayWh!, 0)) : null,
+        ratingA: null,
+        peakA: null,
+        kind: 'unmetered',
+        active: true,
+      });
+    }
+  }
+  return rows;
+}
+
+/** The SPAN card's split from the submeter: its two biggest live circuits,
+ *  then everything else (smaller circuits plus what SPAN and the clamps
+ *  disagree on) as one estimated share. Sums to `watts`. */
+export function submeterParts(watts: number, rows: SubmeterRow[]): CircuitRow['parts'] {
+  const live = rows.filter((r) => r.kind === 'circuit' && r.active).sort((a, b) => b.watts - a.watts);
+  const named = live.slice(0, 2).map((r) => ({ label: r.name, watts: r.watts, measured: true }));
+  const shown = named.reduce((a, p) => a + p.watts, 0);
+  // Scale down if the clamps read more than SPAN does (two meters disagree).
+  const k = shown > watts && shown > 0 ? watts / shown : 1;
+  const parts = named.map((p) => ({ ...p, watts: Math.round(p.watts * k) }));
+  const other = Math.max(0, watts - parts.reduce((a, p) => a + p.watts, 0));
+  if (other >= CIRCUIT_ACTIVE_W || !parts.length) parts.push({ label: 'other', watts: other, measured: false });
+  return parts;
 }
 
 /** A power source feeding the SPAN panel in the circuit flow. `watts` is

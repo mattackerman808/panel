@@ -497,6 +497,47 @@ export type SpanInfo = {
   updatedAt: number;
 };
 
+/** One circuit on a submeter: a CT clamp, or one per leg for a 240 V load. */
+export type SubmeterCircuit = {
+  /** Its clamps as configured, e.g. "A3+B3". */
+  key: string;
+  name: string;
+  /** Live net power, W: + drawing, − feeding back (where plug-in solar
+   *  enters, this is the load net of it). */
+  powerW: number;
+  /** Current through each clamp, A (one per leg). */
+  currentA: number[];
+  /** Breaker rating, A, when configured. */
+  ratingA: number | null;
+  /** Net energy so far in the local day (drawn − fed back), Wh; null until
+   *  baselined. */
+  todayWh: number | null;
+};
+
+/** A CT submeter (Refoss EM16P) inside one SPAN circuit: an unmetered
+ *  subpanel split into its own circuits. */
+export type SubmeterInfo = {
+  name: string;
+  /** The SPAN circuit it meters (by name), whose card it splits. */
+  spanCircuit: string | null;
+  reachable: boolean;
+  model: string | null;
+  firmware: string | null;
+  /** The subpanel's feed (its main clamps), when configured. */
+  main: SubmeterCircuit | null;
+  /** Line voltage per leg, V. */
+  voltageV: number[];
+  circuits: SubmeterCircuit[];
+  /** The circuit the rack UPS is plugged into (by name), so its measured
+   *  output can be split out. */
+  upsCircuit: string | null;
+  /** The circuit plug-in microinverters feed (by name): its clamps read the
+   *  load net of their output, so the UI adds the output back. */
+  plugInCircuit: string | null;
+  /** When it last answered, ms epoch. */
+  updatedAt: number | null;
+};
+
 export type EventSeverity = 'info' | 'warn' | 'crit';
 
 /** A state change the server noticed (device offline, WAN down, UPS on
@@ -526,6 +567,8 @@ export type Features = {
   spanAvailable: boolean;
   /** Plug-in microinverters are configured (APSYSTEMS_HOSTS). */
   microinvertersAvailable?: boolean;
+  /** A CT submeter is configured (REFOSS_HOST). */
+  submeterAvailable?: boolean;
 };
 
 export type UiConfig = {
@@ -577,6 +620,8 @@ export type Snapshot = {
   energyDaily: EnergyDay[];
   span: SpanInfo | null;
   microinverters: MicroinverterInfo[];
+  /** Absent from servers older than submeter support. */
+  submeter?: SubmeterInfo | null;
   events: PanelEvent[];
   features: Features;
 };
@@ -601,6 +646,7 @@ export type Tick = {
   energyDaily?: EnergyDay[];
   span?: SpanInfo;
   microinverters?: MicroinverterInfo[];
+  submeter?: SubmeterInfo;
   /** Events raised during this tick (already appended to the log). */
   events?: PanelEvent[];
   /** Sent whenever a subsystem comes up or goes away. */
