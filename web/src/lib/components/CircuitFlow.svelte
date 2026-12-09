@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PowerwallInfo, SpanInfo } from '$lib/types';
-  import { flowSources, splitRingArcs, type CircuitRow } from '$lib/derive';
+  import { flowSources, type FlowSource, splitRingArcs, type CircuitRow } from '$lib/derive';
   import { formatW, kwh, num } from '$lib/format';
 
   /** The Now page's power flow, carried through the SPAN panel to every
@@ -11,8 +11,17 @@
    *  still; idle circuits dim. Each card carries the circuit's live draw,
    *  today's energy, breaker size and a bar of draw against the breaker's
    *  capacity. The animation pauses while the page is hidden. */
-  type Props = { pw: PowerwallInfo | null; span: SpanInfo; rows: CircuitRow[]; active?: boolean };
-  let { pw, span, rows, active = true }: Props = $props();
+  type Props = {
+    pw: PowerwallInfo | null;
+    /** The SPAN panel the sources feed (unless `sources` is given). */
+    span?: SpanInfo | null;
+    rows: CircuitRow[];
+    active?: boolean;
+    /** What feeds the hub; defaults to solar / grid / Powerwall. */
+    sources?: FlowSource[];
+    hubLabel?: string;
+  };
+  let { pw, span = null, rows, active = true, sources: given, hubLabel = 'SPAN panel' }: Props = $props();
 
   let cw = $state(0);
   let ch = $state(0);
@@ -26,7 +35,7 @@
   const CARD_X0 = 500;
   const CARD_X1 = 994;
 
-  const sources = $derived(flowSources(pw, span));
+  const sources = $derived(given ?? (span ? flowSources(pw, span) : []));
 
   const total = $derived(rows.reduce((a, r) => a + r.watts, 0));
 
@@ -68,7 +77,7 @@
 </script>
 
 <div class="cflow" class:paused={!active} bind:clientWidth={cw} bind:clientHeight={ch}>
-  <svg viewBox="0 0 {VW} {VH}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Power flow through the SPAN panel: {f(total).value} {f(total).unit} to {rows.filter((r) => r.active).length} active circuits">
+  <svg viewBox="0 0 {VW} {VH}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Power flow through the {hubLabel}: {f(total).value} {f(total).unit} to {rows.filter((r) => r.active).length} active circuits">
     <!-- source → hub -->
     {#each layout.src as s (s.key)}
       {@const a = { x: SRC_X + SRC_R + 4, y: s.y }}
@@ -125,7 +134,7 @@
 
     <!-- hub -->
     <rect class="hub" x={HUB.x} y={layout.hubY} width={HUB.w} height={layout.hubH} rx="14" />
-    <text class="hub-name" x={HUB.x + HUB.w / 2} y={VH / 2 - 14}>SPAN panel</text>
+    <text class="hub-name" x={HUB.x + HUB.w / 2} y={VH / 2 - 14}>{hubLabel}</text>
     <text class="hub-v" x={HUB.x + HUB.w / 2} y={VH / 2 + 16}>{f(total).value}<tspan class="u" dx="3">{f(total).unit}</tspan></text>
     <text class="hub-sub" x={HUB.x + HUB.w / 2} y={VH / 2 + 36}>{rows.filter((r) => r.active && r.kind === 'circuit').length} circuits active</text>
 
@@ -144,7 +153,7 @@
             {#if c.parts}
               {c.parts.map((p) => `${p.label} ${f(p.watts).value} ${f(p.watts).unit}`).join(' · ')}
             {:else}
-              {c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? 'home minus circuits' : ''}{c.ratingA ? ` · ${c.ratingA} A` : ''}
+              {c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? (c.note ?? 'home minus circuits') : ''}{c.ratingA ? ` · ${c.ratingA} A` : ''}
             {/if}
           </text>
           {#if c.capacityW}
@@ -166,7 +175,7 @@
             {#if c.parts}
               {c.parts.map((p) => `${p.label} ${f(p.watts).value} ${f(p.watts).unit}${p.measured ? '' : ' (est.)'}`).join(' · ')}
             {:else}
-              {c.off ? 'switched off · ' : ''}{c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? 'home total minus circuits' : 'today —'}{c.ratingA ? ` · ${c.ratingA} A` : ''}
+              {c.off ? 'switched off · ' : ''}{c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? (c.note ?? 'home total minus circuits') : 'today —'}{c.ratingA ? ` · ${c.ratingA} A` : ''}
             {/if}
           </text>
           {#if c.capacityW}

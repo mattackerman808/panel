@@ -21,6 +21,7 @@
   import EnergyTodayPage from '$lib/pages/EnergyTodayPage.svelte';
   import EnergyHistoryPage from '$lib/pages/EnergyHistoryPage.svelte';
   import CircuitsPage from '$lib/pages/CircuitsPage.svelte';
+  import SubpanelPage from '$lib/pages/SubpanelPage.svelte';
   import '../app.css';
 
   /** The kiosk shell: a persistent status bar, an exceptions strip that only
@@ -43,6 +44,7 @@
   const ENERGY_PAGES: PageDef[] = [
     { id: 'energy', label: 'Now', component: EnergyNowPage },
     { id: 'circuits', label: 'Circuits', component: CircuitsPage, available: () => panel.features.spanAvailable },
+    { id: 'subpanel', label: 'Subpanel', component: SubpanelPage, available: () => !!panel.features.submeterAvailable },
     { id: 'today', label: 'Today', component: EnergyTodayPage },
     { id: 'history', label: 'History', component: EnergyHistoryPage },
     { id: 'power', label: 'UPS', component: PowerPage, available: () => panel.features.upsAvailable },
