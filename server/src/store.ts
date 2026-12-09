@@ -17,6 +17,7 @@ import type {
   PowerwallSample,
   Snapshot,
   SpanInfo,
+  SubmeterInfo,
   Tick,
   UdmInfo,
   UpsInfo,
@@ -59,6 +60,7 @@ const state = {
   energyDaily: [] as EnergyDay[],
   span: null as SpanInfo | null,
   microinverters: [] as MicroinverterInfo[],
+  submeter: null as SubmeterInfo | null,
   features: {
     dpiAvailable: false,
     perClientRates: false,
@@ -68,6 +70,7 @@ const state = {
     powerwallAvailable: false,
     spanAvailable: false,
     microinvertersAvailable: false,
+    submeterAvailable: false,
   } as Features,
   featuresDirty: false,
 };
@@ -186,6 +189,16 @@ function diffMicroinverters(prev: MicroinverterInfo[], next: MicroinverterInfo[]
   }
 }
 
+/** The submeter is mains powered: losing it is worth a line in the log. */
+function diffSubmeter(prev: SubmeterInfo | null, next: SubmeterInfo, ts: number): void {
+  if (!prev) return;
+  if (prev.reachable && !next.reachable) {
+    events.push({ ts, severity: 'warn', kind: 'submeter.unreachable', subject: next.name, message: `${next.name} meter stopped answering` });
+  } else if (!prev.reachable && next.reachable && prev.updatedAt != null) {
+    events.push({ ts, severity: 'info', kind: 'submeter.reachable', subject: next.name, message: `${next.name} meter is answering again` });
+  }
+}
+
 function diffSpan(prev: SpanInfo | null, next: SpanInfo, ts: number): void {
   if (!prev) return;
   if (prev.reachable && !next.reachable) {
@@ -254,6 +267,7 @@ export const store = {
       energyDaily?: EnergyDay[];
       span?: SpanInfo;
       microinverters?: MicroinverterInfo[];
+      submeter?: SubmeterInfo;
     },
     ts: number = Date.now(),
   ): void {
@@ -266,6 +280,7 @@ export const store = {
     if (input.powerwall) diffPowerwall(state.powerwall, input.powerwall, ts);
     if (input.span) diffSpan(state.span, input.span, ts);
     if (input.microinverters) diffMicroinverters(state.microinverters, input.microinverters, ts);
+    if (input.submeter) diffSubmeter(state.submeter, input.submeter, ts);
 
     state.wans = input.wans;
     if (input.usageDaily) state.usageDaily = input.usageDaily;
@@ -280,6 +295,7 @@ export const store = {
     if (input.energyDaily) state.energyDaily = input.energyDaily;
     if (input.span) state.span = input.span;
     if (input.microinverters) state.microinverters = input.microinverters;
+    if (input.submeter) state.submeter = input.submeter;
     if (input.powerwallSample) {
       state.powerwallHistory.push(input.powerwallSample);
       trim(state.powerwallHistory, POWERWALL_HISTORY_MAX);
@@ -382,6 +398,7 @@ export const store = {
       ...(input.energyDaily ? { energyDaily: input.energyDaily } : {}),
       ...(input.span ? { span: input.span } : {}),
       ...(input.microinverters ? { microinverters: input.microinverters } : {}),
+      ...(input.submeter ? { submeter: input.submeter } : {}),
       ...(shipped.length > 0 ? { events: shipped } : {}),
       ...(state.featuresDirty ? { features: { ...state.features } } : {}),
     };
@@ -428,6 +445,7 @@ export const store = {
       energyDaily: state.energyDaily,
       span: state.span,
       microinverters: state.microinverters,
+      submeter: state.submeter,
       events: events.recent(50),
       features: { ...state.features },
     };

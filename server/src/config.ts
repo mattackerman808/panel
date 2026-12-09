@@ -132,6 +132,24 @@ export const config = {
     // can't count them). Optional.
     panels: list(process.env.TUYA_INVERTER_PANELS).map((s) => Number(s)),
   },
+  // A CT submeter (Refoss EM16P) inside one SPAN circuit, over its local
+  // JSON-RPC API on :80 (no auth unless enabled in the Refoss app). Clamps
+  // are named as printed on the unit: A1–A6 measure against voltage input A,
+  // B1–B6 against B, C1–C6 against C (or channel numbers 1–18). Circuits are
+  // `Name=A3+B3@40` (a 240 V load is one clamp per leg; @ = breaker amps),
+  // comma separated. REFOSS_MAIN names the feed's clamps. Read-only.
+  submeter: {
+    enabled: !!process.env.REFOSS_HOST,
+    host: process.env.REFOSS_HOST ?? '',
+    name: process.env.REFOSS_NAME?.trim() || 'Subpanel',
+    // The SPAN circuit it sits in; defaults to the UPS circuit (the rack's
+    // subpanel is the reason to have one).
+    spanCircuit: process.env.REFOSS_SPAN_CIRCUIT?.trim() || process.env.PANEL_UPS_CIRCUIT?.trim() || null,
+    main: process.env.REFOSS_MAIN?.trim() || null,
+    circuits: list(process.env.REFOSS_CIRCUITS),
+    upsCircuit: process.env.REFOSS_UPS_CIRCUIT?.trim() || null,
+    plugInCircuit: process.env.REFOSS_PLUGIN_CIRCUIT?.trim() || null,
+  },
   // SPAN smart panel over its local v2 API. Disabled unless SPAN_HOST is
   // set. SPAN_PASSPHRASE comes from the SPAN Home app (On-premise settings
   // → Local network) and is the panel's MQTT broker password; the server
@@ -175,6 +193,8 @@ export const config = {
     // The EZ1 answers in 0.6–2 s over Wi-Fi and only refreshes its figures
     // every few seconds; 10s, one request at a time, is plenty.
     apsystemsMs: num(process.env.PANEL_POLL_APSYSTEMS_MS, 10000),
+    // The EM16P refreshes its readings every second and answers in ~50 ms.
+    submeterMs: num(process.env.PANEL_POLL_SUBMETER_MS, 5000),
     // How often to re-attempt a subsystem that came up dead. The Pi can
     // start panel.service before eth0 has an address, which used to leave
     // the poller WAN-less (and every chart blank) until a manual restart.

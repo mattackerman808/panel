@@ -15,6 +15,8 @@ import type {
   PowerwallSample,
   SpanCircuit,
   SpanInfo,
+  SubmeterCircuit,
+  SubmeterInfo,
   UdmInfo,
   UpsInfo,
   Wan,
@@ -840,7 +842,7 @@ export function createMockWorld() {
     record({ ts: now - 3 * h, severity: 'info', kind: 'device.online', subject: `living-ap.${DOMAIN}`, message: `living-ap.${DOMAIN} is back online` });
   }
 
-  return { wans, usageDaily, health, clients: clientStats, devices: deviceList, dpi, udm: udmInfo, ups, seedEvents, ...createMockEnergy() };
+  return { wans, usageDaily, health, clients: clientStats, devices: deviceList, dpi, udm: udmInfo, ups, seedEvents, ...createMockEnergy((t) => ups(t).outputPowerW ?? 0) };
 }
 
 // --- Powerwall site --------------------------------------------------------
@@ -851,7 +853,7 @@ export function createMockWorld() {
  *  curve, so the charge and the flows agree; grid is whatever balances
  *  solar + battery against the home load. A three-minute grid outage every
  *  four hours exercises the islanded state and its events. */
-function createMockEnergy() {
+function createMockEnergy(upsOutputW: (t: number) => number) {
   const CAPACITY_WH = 13_500;
   const HOUR = 3_600_000;
   const localHour = (t: number): number => {
@@ -1177,5 +1179,53 @@ function createMockEnergy() {
     };
   }
 
-  return { powerwall, powerwallSample, powerwallHistory, energyDaily, span, microinverters };
+  /** The Refoss EM16P in the Subpanel: its clamps split the SPAN Subpanel
+   *  circuit — the rack's outlet (the UPS input: the mock UPS's output plus ~45 W of
+   *  conversion loss), a second rack outlet, the spa and the EV charger
+   *  (evenings), and a little left over that no clamp sees. */
+  function submeter(t: number): SubmeterInfo {
+    const s = span(t);
+    const sub = Math.max(0, s.circuits.find((c) => c.id === 'c-sub')?.powerW ?? 0);
+    const vA = s.voltageA ?? 120;
+    const vB = s.voltageB ?? 120;
+    const rack1 = Math.min(sub, Math.round(upsOutputW(t) + 45));
+    const rest = Math.max(0, sub - rack1);
+    const rack2 = Math.min(rest, Math.round(30 + 8 * jitter(t, 818, 20_000)));
+    const h = localHour(t);
+    const ev = h >= 18 && h < 23 ? Math.round((rest - rack2) * 0.45) : 0;
+    const spa = Math.round((rest - rack2 - ev) * 0.8);
+    const other = rest - rack2 - ev - spa;
+    const hrs = (t - midnight(t)) / HOUR;
+    const amps = (w: number, v: number) => Math.round((w / v) * 100) / 100;
+    const c = (key: string, name: string, powerW: number, currentA: number[], ratingA: number, todayWh: number): SubmeterCircuit => ({
+      key,
+      name,
+      powerW,
+      currentA,
+      ratingA,
+      todayWh: Math.round(todayWh),
+    });
+    // 240 V loads draw half their power through each leg's clamp.
+    const two = (w: number) => [amps(w / 2, vA), amps(w / 2, vB)];
+    return {
+      name: 'Subpanel',
+      spanCircuit: 'Subpanel',
+      reachable: true,
+      model: 'EM16P',
+      firmware: '3.1.12',
+      main: c('A1+B1', 'Main', sub, [amps(rack1 + other + (spa + ev) / 2, vA), amps(rack2 + (spa + ev) / 2, vB)], 100, (rack1 + 380) * hrs),
+      voltageV: [vA, vB],
+      circuits: [
+        c('A2', 'Server outlet 1', rack1, [amps(rack1, vA)], 20, rack1 * hrs),
+        c('B2', 'Server outlet 2', rack2, [amps(rack2, vB)], 20, 34 * hrs),
+        c('A3+B3', 'Spa', spa, two(spa), 40, 260 * hrs),
+        c('A4+B4', 'EV charger', ev, two(ev), 50, h >= 18 ? 60 * hrs : 0),
+      ],
+      upsCircuit: 'Server outlet 1',
+      plugInCircuit: null,
+      updatedAt: t,
+    };
+  }
+
+  return { powerwall, powerwallSample, powerwallHistory, energyDaily, span, microinverters, submeter };
 }
