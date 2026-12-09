@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import type { PowerwallInfo, SpanInfo } from '$lib/types';
-  import { flowSources, stickyRank, type CircuitRow } from '$lib/derive';
+  import { flowSources, type FlowSource, stickyRank, type CircuitRow } from '$lib/derive';
   import { formatW, kwh, num } from '$lib/format';
 
   /** The circuit flow for a phone, drawn top-down: the sources (solar,
@@ -13,8 +13,17 @@
    *  the ranking is damped (re-checked every few seconds, and a circuit
    *  must clearly out-draw the one above to pass it) so the list doesn't
    *  shuffle with every reading. */
-  type Props = { pw: PowerwallInfo | null; span: SpanInfo; rows: CircuitRow[]; active?: boolean };
-  let { pw, span, rows, active = true }: Props = $props();
+  type Props = {
+    pw: PowerwallInfo | null;
+    /** The SPAN panel the sources feed (unless `sources` is given). */
+    span?: SpanInfo | null;
+    rows: CircuitRow[];
+    active?: boolean;
+    /** What feeds the hub; defaults to solar / grid / Powerwall. */
+    sources?: FlowSource[];
+    hubLabel?: string;
+  };
+  let { pw, span = null, rows, active = true, sources: given, hubLabel = 'SPAN panel' }: Props = $props();
 
   const RESORT_MS = 8_000;
 
@@ -33,7 +42,7 @@
   const byKey = $derived(new Map(rows.map((r) => [r.key, r])));
   const ordered = $derived(order.map((k) => byKey.get(k)).filter((r): r is CircuitRow => !!r));
 
-  const sources = $derived(flowSources(pw, span));
+  const sources = $derived(given ?? (span ? flowSources(pw, span) : []));
   const total = $derived(rows.reduce((a, r) => a + r.watts, 0));
   const activeCount = $derived(rows.filter((r) => r.active && r.kind === 'circuit').length);
 
@@ -80,7 +89,7 @@
   </div>
 
   <div class="hub">
-    <span class="hub-name">SPAN panel</span>
+    <span class="hub-name">{hubLabel}</span>
     <span class="hub-v display">{f(total).value}<span class="u">{f(total).unit}</span></span>
     <span class="hub-sub">{activeCount} circuits active</span>
   </div>
@@ -106,7 +115,7 @@
               {#if c.parts}
                 {c.parts.map((p) => `${p.label} ${f(p.watts).value} ${f(p.watts).unit}${p.measured ? '' : ' (est.)'}`).join(' · ')}
               {:else}
-                {c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? 'home total minus circuits' : 'today —'}{c.ratingA ? ` · ${c.ratingA} A` : ''}
+                {c.todayWh != null ? `${kwh(c.todayWh)} today` : c.kind === 'unmetered' ? (c.note ?? 'home total minus circuits') : 'today —'}{c.ratingA ? ` · ${c.ratingA} A` : ''}
               {/if}
             </div>
             {#if frac != null}

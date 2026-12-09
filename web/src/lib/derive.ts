@@ -245,6 +245,8 @@ export type CircuitRow = {
   /** Known split of this circuit's draw (e.g. the rack UPS's measured
    *  output vs the rest of an unmetered subpanel). Sums to `watts`. */
   parts?: Array<{ label: string; watts: number; measured: boolean }>;
+  /** Caption for an unmetered row (default: home total minus circuits). */
+  note?: string;
 };
 
 export type UpsCircuit = { name: string; upsLabel: string; restLabel: string };
@@ -379,21 +381,6 @@ export function circuitRows(
 
 // --- submeter (CT clamps inside one SPAN circuit) ---
 
-export type SubmeterRow = {
-  key: string;
-  name: string;
-  /** Live draw, W; plug-in output added back on the circuit it feeds. */
-  watts: number;
-  todayWh: number | null;
-  ratingA: number | null;
-  /** The busiest clamp's current, A: what the circuit's breaker sees. */
-  peakA: number | null;
-  kind: 'circuit' | 'unmetered';
-  active: boolean;
-  /** Known split of the draw, as on CircuitRow. Sums to `watts`. */
-  parts?: Array<{ label: string; watts: number; measured: boolean }>;
-};
-
 const sameName = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Whether the submeter sits inside SPAN circuit `c` (and is answering). */
@@ -401,18 +388,17 @@ export function submeterSplits(sub: SubmeterInfo | null | undefined, c: { name: 
   return !!sub && sub.reachable && sameName(sub.spanCircuit, c.name);
 }
 
-/** The submeter's circuits as rows, in configured order, plus what its
- *  main clamps carry that no circuit clamp sees. Where plug-in solar
+/** The submeter's circuits as flow rows, in configured order, plus what
+ *  its main clamps carry that no circuit clamp sees. Where plug-in solar
  *  enters, the clamps read the load net of it: today's output is added
  *  back (live and today's energy). The UPS's circuit is split into its
  *  measured output and the rest (conversion loss plus anything else on
  *  that outlet). */
-export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw?: PowerwallInfo | null } = {}): SubmeterRow[] {
+export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw?: PowerwallInfo | null } = {}): CircuitRow[] {
   const plugInW = opts.pw?.plugInSolarW ?? 0;
   const plugInWh = opts.pw?.today?.plugInSolarWh ?? 0;
   const upsW = opts.ups?.reachable ? opts.ups.outputPowerW : null;
-  const peak = (a: number[]) => (a.length ? Math.max(...a) : null);
-  const rows: SubmeterRow[] = sub.circuits.map((c) => {
+  const rows: CircuitRow[] = sub.circuits.map((c) => {
     const plug = sameName(c.name, sub.plugInCircuit);
     const watts = Math.max(0, c.powerW + (plug ? plugInW : 0));
     const ups = sameName(c.name, sub.upsCircuit) && upsW != null;
@@ -421,10 +407,12 @@ export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw
       name: c.name,
       watts,
       todayWh: c.todayWh == null ? null : Math.max(0, c.todayWh + (plug ? plugInWh : 0)),
+      // One clamp per leg: a two-clamp circuit is a 240 V two-pole.
+      capacityW: c.ratingA ? c.ratingA * 120 * Math.max(1, c.currentA.length) : null,
       ratingA: c.ratingA,
-      peakA: peak(c.currentA),
       kind: 'circuit',
       active: watts >= CIRCUIT_ACTIVE_W,
+      off: false,
       ...(ups
         ? {
             parts: [
@@ -453,10 +441,12 @@ export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw
         name: 'Not clamped',
         watts: rest,
         todayWh: known ? Math.max(0, sub.main.todayWh! - sub.circuits.reduce((a, c) => a + c.todayWh!, 0)) : null,
+        capacityW: null,
         ratingA: null,
-        peakA: null,
         kind: 'unmetered',
         active: true,
+        off: false,
+        note: 'feed minus circuits',
       });
     }
   }
@@ -466,7 +456,7 @@ export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw
 /** The SPAN card's split from the submeter: its two biggest live circuits,
  *  then everything else (smaller circuits plus what SPAN and the clamps
  *  disagree on) as one estimated share. Sums to `watts`. */
-export function submeterParts(watts: number, rows: SubmeterRow[]): CircuitRow['parts'] {
+export function submeterParts(watts: number, rows: CircuitRow[]): CircuitRow['parts'] {
   const live = rows.filter((r) => r.kind === 'circuit' && r.active).sort((a, b) => b.watts - a.watts);
   const named = live.slice(0, 2).map((r) => ({ label: r.name, watts: r.watts, measured: true }));
   const shown = named.reduce((a, p) => a + p.watts, 0);
@@ -481,7 +471,8 @@ export function submeterParts(watts: number, rows: SubmeterRow[]): CircuitRow['p
 /** A power source feeding the SPAN panel in the circuit flow. `watts` is
  *  positive into the panel; export and Powerwall charging run negative. */
 export type FlowSource = {
-  key: 'solar' | 'grid' | 'battery';
+  /** `feed`: a subpanel's supply from the main panel. */
+  key: 'solar' | 'grid' | 'battery' | 'feed';
   label: string;
   watts: number;
   dir: string;
@@ -549,6 +540,37 @@ export function flowSources(pw: PowerwallInfo | null, span: SpanInfo): FlowSourc
     off: pw?.grid === 'islanded',
   });
   if (pw) list.push({ key: 'battery', label: 'Powerwall', watts: pw.batteryW, dir: batteryDirection(pw.batteryW), color: 'var(--battery)', idle: Math.abs(pw.batteryW) < CIRCUIT_ACTIVE_W });
+  return list;
+}
+
+/** Sources for a subpanel's flow: its feed from the main panel (the main
+ *  clamps; negative while it backfeeds) and, when plug-in solar enters
+ *  through one of its circuits, that solar. Together they are what its
+ *  circuits draw. */
+export function submeterSources(sub: SubmeterInfo, pw: PowerwallInfo | null): FlowSource[] {
+  const list: FlowSource[] = [];
+  if (sub.main) {
+    const w = sub.main.powerW;
+    list.push({
+      key: 'feed',
+      label: sub.spanCircuit ? `${sub.spanCircuit} breaker` : 'Feed',
+      watts: w,
+      dir: Math.abs(w) < CIRCUIT_ACTIVE_W ? 'idle' : w > 0 ? 'from SPAN' : 'back to SPAN',
+      color: 'var(--home)',
+      idle: Math.abs(w) < CIRCUIT_ACTIVE_W,
+    });
+  }
+  if (sub.plugInCircuit && pw?.plugInSolarW != null) {
+    const w = pw.plugInSolarW;
+    list.push({
+      key: 'solar',
+      label: 'Plug-in solar',
+      watts: w,
+      dir: w >= CIRCUIT_ACTIVE_W ? `via ${sub.plugInCircuit}` : 'idle',
+      color: 'var(--solar)',
+      idle: w < CIRCUIT_ACTIVE_W,
+    });
+  }
   return list;
 }
 

@@ -9,7 +9,6 @@
   import RankedBars from '$lib/components/RankedBars.svelte';
   import CircuitFlow from '$lib/components/CircuitFlow.svelte';
   import CircuitList from '$lib/components/CircuitList.svelte';
-  import SubmeterPanel from '$lib/components/SubmeterPanel.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { COMPACT_QUERY } from '$lib/ui';
 
@@ -29,8 +28,6 @@
   const rows = $derived(
     circuitRows(span, panel.powerwall, { ups: panel.ups, upsCircuit: panel.ui.upsCircuit ?? null, plugInCircuit: panel.ui.plugInSolarCircuit ?? null, submeter: panel.submeter, maxRows: compact.current ? 99 : undefined }),
   );
-  // A subpanel with a CT submeter gets its own breakdown in the side column.
-  const sub = $derived(panel.features.submeterAvailable ? panel.submeter : null);
   // Same load set and plug-in correction as the flow's cards.
   const today = $derived<RankedRow[]>(
     (span?.circuits ?? [])
@@ -61,7 +58,7 @@
     </Panel>
   </div>
 {:else}
-  <div class="circuits" class:with-sub={!!sub} data-active={active}>
+  <div class="circuits" data-active={active}>
     <Panel title="Circuits" tone={live ? 'none' : 'warn'} class="flow-panel">
       {#snippet meta()}
         <span>live draw · today · breaker load</span>
@@ -82,10 +79,6 @@
         <div class="empty">Circuit totals start after the first readings</div>
       {/if}
     </Panel>
-
-    {#if sub}
-      <SubmeterPanel {sub} ups={panel.ups} pw={panel.powerwall} />
-    {/if}
 
     <Panel title="Service">
       {#snippet meta()}<span>{span.serviceRatingA ? `${span.serviceRatingA} A main` : 'main lugs'}</span>{/snippet}
@@ -118,12 +111,6 @@
   }
   .circuits > :global(.flow-panel) {
     grid-row: 1 / 3;
-  }
-  .circuits.with-sub {
-    grid-template-rows: minmax(0, 1fr) auto auto;
-  }
-  .circuits.with-sub > :global(.flow-panel) {
-    grid-row: 1 / 4;
   }
   .service {
     display: grid;
