@@ -1,6 +1,7 @@
 <script lang="ts">
   import { panel } from '$lib/store.svelte';
-  import { submeterRows, submeterSources } from '$lib/derive';
+  import { untrack } from 'svelte';
+  import { submeterRows, submeterSources, unclampedW } from '$lib/derive';
   import { formatW, kwh, num, relativeTime } from '$lib/format';
   import type { RankedRow } from '$lib/ui';
   import Panel from '$lib/components/Panel.svelte';
@@ -22,7 +23,20 @@
   const compact = new MediaQuery(COMPACT_QUERY, false);
 
   const sub = $derived(panel.submeter);
-  const rows = $derived(sub ? submeterRows(sub, { ups: panel.ups, pw: panel.powerwall }) : []);
+  // "Not clamped" from a 30 s running average (six readings): single
+  // readings swing by tens of watts as the clamps disagree.
+  const SMOOTH_N = 6;
+  let rests = $state<number[]>([]);
+  let seenAt: number | null = null;
+  $effect(() => {
+    const s = panel.submeter;
+    const r = s ? unclampedW(s) : null;
+    if (!s || r == null || s.updatedAt == null || s.updatedAt === seenAt) return;
+    seenAt = s.updatedAt;
+    rests = [...untrack(() => rests).slice(1 - SMOOTH_N), r];
+  });
+  const smoothed = $derived(rests.length ? rests.reduce((a, b) => a + b, 0) / rests.length : undefined);
+  const rows = $derived(sub ? submeterRows(sub, { ups: panel.ups, pw: panel.powerwall, unclampedW: smoothed }) : []);
   const sources = $derived(sub ? submeterSources(sub, panel.powerwall) : []);
   const today = $derived<RankedRow[]>(
     rows
