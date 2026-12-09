@@ -381,6 +381,18 @@ export function circuitRows(
 
 // --- submeter (CT clamps inside one SPAN circuit) ---
 
+/** Below this, the feed minus its circuits is the clamps disagreeing
+ *  (about ±1% each, so tens of watts at a kilowatt), not an unclamped
+ *  load. */
+export function unclampedFloorW(feedW: number): number {
+  return Math.max(30, 0.03 * Math.abs(feedW));
+}
+
+/** The feed minus its circuits, W (net readings on both sides). */
+export function unclampedW(sub: SubmeterInfo): number | null {
+  return sub.main ? sub.main.powerW - sub.circuits.reduce((a, c) => a + c.powerW, 0) : null;
+}
+
 const sameName = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Whether the submeter sits inside SPAN circuit `c` (and is answering). */
@@ -394,7 +406,10 @@ export function submeterSplits(sub: SubmeterInfo | null | undefined, c: { name: 
  *  back (live and today's energy). The UPS's circuit is split into its
  *  measured output and the rest (conversion loss plus anything else on
  *  that outlet). */
-export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw?: PowerwallInfo | null } = {}): CircuitRow[] {
+export function submeterRows(
+  sub: SubmeterInfo,
+  opts: { ups?: UpsInfo | null; pw?: PowerwallInfo | null; /** A smoothed unclampedW(), when the caller keeps one. */ unclampedW?: number } = {},
+): CircuitRow[] {
   const plugInW = opts.pw?.plugInSolarW ?? 0;
   const plugInWh = opts.pw?.today?.plugInSolarWh ?? 0;
   const upsW = opts.ups?.reachable ? opts.ups.outputPowerW : null;
@@ -433,13 +448,13 @@ export function submeterRows(sub: SubmeterInfo, opts: { ups?: UpsInfo | null; pw
   if (sub.main) {
     // Net figures on both sides: plug-in output passes through the main
     // clamps the same way it passes through its own circuit's.
-    const rest = sub.main.powerW - sub.circuits.reduce((a, c) => a + c.powerW, 0);
+    const rest = opts.unclampedW ?? unclampedW(sub)!;
     const known = sub.main.todayWh != null && sub.circuits.every((c) => c.todayWh != null);
-    if (rest >= CIRCUIT_ACTIVE_W) {
+    if (rest >= unclampedFloorW(sub.main.powerW)) {
       rows.push({
         key: 'unclamped',
         name: 'Not clamped',
-        watts: rest,
+        watts: Math.round(rest),
         todayWh: known ? Math.max(0, sub.main.todayWh! - sub.circuits.reduce((a, c) => a + c.todayWh!, 0)) : null,
         capacityW: null,
         ratingA: null,
