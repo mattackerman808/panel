@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Agent, fetch as undiciFetch } from 'undici';
 import type { EnergyDay, GridState, PowerwallInfo, PowerwallSample } from './types.js';
@@ -179,7 +179,15 @@ export class PowerwallClient {
 // --- energy ledger ----------------------------------------------------------
 
 const ENERGY_PATH = join(process.cwd(), 'data', 'energy.json');
-const DAYS_KEPT = 31;
+/** Append-only minute log, one JSON PowerwallSample per line, one file per
+ *  local month (data/energy-minutes/YYYY-MM.jsonl). Never read here: it is
+ *  the minute history the standalone energy app imports. ~100 MB a year. */
+const MINUTES_DIR = join(process.cwd(), 'data', 'energy-minutes');
+/** Daily buckets persisted to data/energy.json. Kept for years so the
+ *  standalone energy app can import the history; ~300 B a day. */
+const DAYS_KEPT = 3660;
+/** Trailing days sent to the kiosk in `energyDaily`. */
+const DAYS_SENT = 31;
 export const HISTORY_SAMPLES = 24 * 60;
 /** A single poll can't plausibly move a counter this far (5s at 100 kW is
  *  ~140 Wh). Anything larger is a counter reset or a gateway swap: rebase
@@ -335,6 +343,21 @@ export class EnergyLedger {
     return known ? 0 : null;
   }
 
+  private minuteLogFailed = false;
+
+  private logMinute(sample: PowerwallSample): void {
+    const d = new Date(sample.ts);
+    const file = join(MINUTES_DIR, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}.jsonl`);
+    try {
+      mkdirSync(MINUTES_DIR, { recursive: true });
+      appendFileSync(file, JSON.stringify(sample) + '\n');
+      this.minuteLogFailed = false;
+    } catch (err) {
+      if (!this.minuteLogFailed) console.error('[powerwall] failed to append the minute log:', err);
+      this.minuteLogFailed = true;
+    }
+  }
+
   /** Fold a live reading into the current minute; returns the finished
    *  average when the minute rolls over. */
   addReading(
@@ -366,6 +389,7 @@ export class EnergyLedger {
         ...(plugIn > 0 && byHost.length ? { plugInByHost: Object.fromEntries(byHost.map(([h, w]) => [h, Math.round(w / m.n)])) } : {}),
       };
       this.state.history.push(done);
+      this.logMinute(done);
       if (this.state.history.length > HISTORY_SAMPLES) this.state.history.splice(0, this.state.history.length - HISTORY_SAMPLES);
       this.dirty = true;
     }
@@ -395,13 +419,18 @@ export class EnergyLedger {
     return this.state.days[date] ?? emptyDay(date);
   }
 
-  /** Oldest first, trailing DAYS_KEPT days; prunes older buckets. */
+  /** Oldest first, the trailing DAYS_SENT days (the wire's window; the
+   *  file keeps DAYS_KEPT). */
   daily(): EnergyDay[] {
+    const dates = Object.keys(this.state.days).sort();
+    return dates.slice(-DAYS_SENT).map((d) => ({ ...this.state.days[d]! }));
+  }
+
+  private prune(): void {
     const dates = Object.keys(this.state.days).sort();
     for (const stale of dates.slice(0, Math.max(0, dates.length - DAYS_KEPT))) delete this.state.days[stale];
     const plugInDates = Object.keys(this.state.plugInDays).sort();
     for (const stale of plugInDates.slice(0, Math.max(0, plugInDates.length - DAYS_KEPT))) delete this.state.plugInDays[stale];
-    return dates.slice(-DAYS_KEPT).map((d) => ({ ...this.state.days[d]! }));
   }
 
   history(now = Date.now()): PowerwallSample[] {
@@ -411,6 +440,7 @@ export class EnergyLedger {
 
   saveIfDue(now = Date.now(), everyMs = 60_000): void {
     if (!this.dirty || now - this.savedAt < everyMs) return;
+    this.prune();
     try {
       mkdirSync(dirname(ENERGY_PATH), { recursive: true });
       writeFileSync(ENERGY_PATH, JSON.stringify(this.state));
