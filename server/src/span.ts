@@ -239,7 +239,9 @@ export class SpanClient {
 // --- per-circuit daily energy -------------------------------------------------
 
 const SPAN_PATH = join(process.cwd(), 'data', 'span.json');
-const DAYS_KEPT = 14;
+/** Per-circuit daily buckets kept in the file: years, so the standalone energy
+ *  app can import the history. Only today's bucket is ever read here. */
+const DAYS_KEPT = 3660;
 /** A circuit can't plausibly use this much between two ticks; anything
  *  larger is a counter reset or a replaced panel — rebase. */
 const MAX_DELTA_WH = 20_000;

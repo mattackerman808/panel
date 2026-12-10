@@ -193,7 +193,9 @@ export class RefossClient {
 // --- per-clamp daily energy ---------------------------------------------------
 
 const LEDGER_PATH = join(process.cwd(), 'data', 'submeter.json');
-const DAYS_KEPT = 14;
+/** Per-clamp daily buckets kept in the file: years, so the standalone energy
+ *  app can import the history. Only today's bucket is ever read here. */
+const DAYS_KEPT = 3660;
 /** More than this between two polls is a counter reset or a swapped
  *  meter, not energy: rebase. (A 50 A two-pole is 12 kW.) */
 const MAX_DELTA_WH = 5_000;

@@ -179,7 +179,11 @@ export class PowerwallClient {
 // --- energy ledger ----------------------------------------------------------
 
 const ENERGY_PATH = join(process.cwd(), 'data', 'energy.json');
-const DAYS_KEPT = 31;
+/** Daily buckets persisted to data/energy.json. Kept for years so the
+ *  standalone energy app can import the history; ~300 B a day. */
+const DAYS_KEPT = 3660;
+/** Trailing days sent to the kiosk in `energyDaily`. */
+const DAYS_SENT = 31;
 export const HISTORY_SAMPLES = 24 * 60;
 /** A single poll can't plausibly move a counter this far (5s at 100 kW is
  *  ~140 Wh). Anything larger is a counter reset or a gateway swap: rebase
@@ -395,13 +399,18 @@ export class EnergyLedger {
     return this.state.days[date] ?? emptyDay(date);
   }
 
-  /** Oldest first, trailing DAYS_KEPT days; prunes older buckets. */
+  /** Oldest first, the trailing DAYS_SENT days (the wire's window; the
+   *  file keeps DAYS_KEPT). */
   daily(): EnergyDay[] {
+    const dates = Object.keys(this.state.days).sort();
+    return dates.slice(-DAYS_SENT).map((d) => ({ ...this.state.days[d]! }));
+  }
+
+  private prune(): void {
     const dates = Object.keys(this.state.days).sort();
     for (const stale of dates.slice(0, Math.max(0, dates.length - DAYS_KEPT))) delete this.state.days[stale];
     const plugInDates = Object.keys(this.state.plugInDays).sort();
     for (const stale of plugInDates.slice(0, Math.max(0, plugInDates.length - DAYS_KEPT))) delete this.state.plugInDays[stale];
-    return dates.slice(-DAYS_KEPT).map((d) => ({ ...this.state.days[d]! }));
   }
 
   history(now = Date.now()): PowerwallSample[] {
@@ -411,6 +420,7 @@ export class EnergyLedger {
 
   saveIfDue(now = Date.now(), everyMs = 60_000): void {
     if (!this.dirty || now - this.savedAt < everyMs) return;
+    this.prune();
     try {
       mkdirSync(dirname(ENERGY_PATH), { recursive: true });
       writeFileSync(ENERGY_PATH, JSON.stringify(this.state));
